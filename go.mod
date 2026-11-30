@@ -8,7 +8,7 @@ module github.com/akira-toriyama/prq
 // is the one channel that builds with the local toolchain (README notes it).
 go 1.26.7
 
-toolchain go1.26.10
+toolchain go1.26.11
 
 require (
 	github.com/cli/go-gh/v2 v2.17.0
