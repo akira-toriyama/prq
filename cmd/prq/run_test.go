@@ -67,6 +67,7 @@ func TestRunSingleGolden(t *testing.T) {
 	var doc struct {
 		PR       string   `json:"pr"`
 		State    string   `json:"state"`
+		Draft    bool     `json:"draft"`
 		FP       string   `json:"fp"`
 		Blockers []string `json:"blockers"`
 		CI       string   `json:"ci"`
@@ -74,21 +75,18 @@ func TestRunSingleGolden(t *testing.T) {
 	if err := json.Unmarshal([]byte(got), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.PR != "cli/cli#13781" || doc.State != "BLOCKED" || doc.CI != "NONE" {
+	if doc.PR != "cli/cli#13781" || doc.State != "BLOCKED" || !doc.Draft || doc.CI != "NONE" {
 		t.Errorf("doc = %+v", doc)
 	}
-	wantBlockers := []string{
-		"draft: marked as draft -> gh pr ready 13781 -R cli/cli",
-		"review: REVIEW_REQUIRED",
-	}
-	if len(doc.Blockers) != 2 || doc.Blockers[0] != wantBlockers[0] || doc.Blockers[1] != wantBlockers[1] {
+	// The draft mark is a field: the review is the one thing left to act on.
+	if len(doc.Blockers) != 1 || doc.Blockers[0] != "review: REVIEW_REQUIRED" {
 		t.Errorf("blockers = %q", doc.Blockers)
 	}
 	if len(doc.FP) != 16 {
 		t.Errorf("fp = %q, want 16 hex chars", doc.FP)
 	}
 	// Determinism: field order fixed, one line, LF-terminated.
-	if !strings.HasPrefix(got, `{"pr":"cli/cli#13781","state":"BLOCKED","fp":"`) || !strings.HasSuffix(got, "}\n") {
+	if !strings.HasPrefix(got, `{"pr":"cli/cli#13781","state":"BLOCKED","draft":true,"fp":"`) || !strings.HasSuffix(got, "}\n") {
 		t.Errorf("wire shape drifted: %s", got)
 	}
 	if stderr.Len() != 0 {
@@ -167,8 +165,8 @@ func TestRunDegradedGreenIsExitThree(t *testing.T) {
 
 func TestRunDegradedBlockedStaysExitOne(t *testing.T) {
 	body := `{"repository":{"pullRequest":{
-		"id":"PR_x","number":1,"state":"OPEN","isDraft":true,"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED",
-		"baseRefName":"main","headRefOid":"abc",
+		"id":"PR_x","number":1,"state":"OPEN","mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED",
+		"reviewDecision":"CHANGES_REQUESTED","baseRefName":"main","headRefOid":"abc",
 		"reviewThreads":{"totalCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]},
 		"statusCheckRollup":null}}}`
 	gqlErr := &api.GraphQLError{Errors: []api.GraphQLErrorItem{{
@@ -187,7 +185,7 @@ func TestRunMineNDJSON(t *testing.T) {
 		 "mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","baseRefName":"main",
 		 "reviewThreads":{"totalCount":0,"nodes":[]},"statusCheckRollup":null},
 		{"id":"PR_b","number":7,"repository":{"nameWithOwner":"o/x"},"state":"OPEN","isDraft":true,
-		 "mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","baseRefName":"main",
+		 "mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","reviewDecision":"CHANGES_REQUESTED","baseRefName":"main",
 		 "reviewThreads":{"totalCount":0,"nodes":[]},"statusCheckRollup":null}]}}`
 	var stdout, stderr bytes.Buffer
 	d := testDeps(t, &fakeDoer{t: t, responses: []fakeResp{{body: search}}})
@@ -213,6 +211,9 @@ func TestRunMineNDJSON(t *testing.T) {
 	}
 	if strings.Contains(stdout.String(), "non_blocking") || strings.Contains(stdout.String(), `"checks"`) {
 		t.Error("--mine rows must omit non_blocking and checks")
+	}
+	if strings.Contains(lines[0], `"draft"`) || !strings.Contains(lines[1], `"state":"BLOCKED","draft":true,`) {
+		t.Errorf("--mine rows must carry the draft mark of a draft and of nothing else:\n%s", stdout.String())
 	}
 }
 
