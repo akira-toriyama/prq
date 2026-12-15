@@ -1,8 +1,8 @@
 # prq
 
-One-call PR state synthesis for AI coding agents — *why is this PR blocked?*
-(Go, reuses `gh` auth)
+> Why is this pull request blocked? One call returns the merge state, the CI state and the next action as one line of JSON.
 
+**prq** is a read-only CLI for AI coding agents (Go, reuses `gh` auth).
 `gh pr view` answers with an opaque `BLOCKED` enum; diagnosing it takes 3–5
 stitched API calls, unresolved review-thread counts aren't exposed at all
 (cli/cli#12273), and `mergeable` starts out `UNKNOWN` so agents burn turns
@@ -18,57 +18,14 @@ $ echo $?
 1
 ```
 
-## Usage
-
-```console
-prq                        # PR of the current branch (repo derived from cwd)
-prq 123                    # by number (repo from cwd or -R)
-prq 123 -R owner/repo
-prq owner/repo#123
-prq https://github.com/owner/repo/pull/123
-prq my-branch -R owner/repo
-prq --mine                 # my open PRs, NDJSON one line per PR (~150 B each)
-prq --mine --repos a/x,b/y --limit 30
-```
-
-- **`blockers[]`** — everything an actor must do, each with a pasteable
-  command where one exists (`gh pr ready`, `gh pr update-branch`,
-  `cifail --run <id> -R <repo>` for failing required checks).
-- **`pending[]`** — things that resolve on their own (required checks running,
-  merge queue progressing, mergeability computing).
-- **`fp`** — a fingerprint of the actionable state. Babysit loops compare it
-  for equality; queue-position drift, base-branch advancement, optional-check
-  churn, and no-op pushes don't change it.
-- **`mergeable: UNKNOWN` retry built in** — slim probes (0.5/1/2/4 s ladder,
-  `--retry-budget`, default 8 s) instead of wasted agent turns.
-- **`draft`** — a field, never a blocker. The draft mark is the author's own
-  to lift, so `state` says what stands before the merge once `gh pr ready` has
-  run: a draft with green checks is `CLEAN`, and one whose checks still run is
-  `PENDING`.
-- **`unresolved_threads`** — the count `gh` doesn't expose; read/write of
-  threads belongs to [gh pr-review](https://github.com/agynio/gh-pr-review).
-- **Read-only.** prq never merges, re-runs, or mutates anything.
-
-## Exit codes
-
-| code | meaning |
-|---|---|
-| 0 | nothing prevents merge (`CLEAN`, `UNSTABLE`, `MERGED`); with `"draft":true`, run `gh pr ready` first |
-| 1 | blocked; an actor must act (`BLOCKED`, `CLOSED`) |
-| 2 | time will change it; poll again (`PENDING`, `QUEUED`, `UNKNOWN`) |
-| 3 | auth/permission failure, or the verdict is not certifiable (degraded green) |
-| 4 | transient failure; retrying later is meaningful |
-| 64 | usage |
-
-Errors are one JSON object on stderr (`{"error":{"code":…,"message":…,"hint":…}}`);
-stdout carries only the verdict document.
-
-## Design
-
-The full contract — output schema, blocker grammar, the complete
-`mergeStateStatus` decision table, GraphQL queries, and the fingerprint
-canonicalization — lives in [docs/design.md](docs/design.md). Facts there were
-verified against the live GitHub GraphQL schema.
+**When to reach for which.** Use prq to learn whether a pull request can merge
+and what stands in the way: before a merge, and in a loop that waits for one.
+prq never merges, re-runs, or mutates anything, so the action stays with the
+command a blocker prints: `gh pr update-branch`, or
+[cifail](https://github.com/akira-toriyama/cifail) for the log of a failing
+check. Reading and answering review threads belongs to
+[gh pr-review](https://github.com/agynio/gh-pr-review); prq reports only their
+unresolved count.
 
 ## Install
 
@@ -90,9 +47,52 @@ See the [Releases](https://github.com/akira-toriyama/prq/releases) page for
 published versions. Auth comes from the ambient `gh` CLI login (keyring /
 `GH_TOKEN`), via [go-gh](https://github.com/cli/go-gh).
 
-## Develop
+## Quickstart
+
+```console
+prq                        # PR of the current branch (repo derived from cwd)
+prq 123                    # by number (repo from cwd or -R)
+prq 123 -R owner/repo
+prq owner/repo#123
+prq https://github.com/owner/repo/pull/123
+prq my-branch -R owner/repo
+prq --mine                 # my open PRs, NDJSON one line per PR (~150 B each)
+prq --mine --repos a/x,b/y --limit 30
+```
+
+## Claude Code / agent integration
+
+**The contract is `prq -h`**, printed by the binary rather than kept here: the
+targets and flags, the fields to branch on (`state`, `blockers`, `pending`,
+`draft`, `fp`, `degraded`), the exit codes, and what goes to stdout and to
+stderr.
+
+What `-h` has no room for:
+
+- **`fp`** — queue-position drift, base-branch advancement, optional-check
+  churn, and no-op pushes don't change it, so a loop that compares it wakes
+  only when the actionable state moved.
+- **`mergeable: UNKNOWN` retry built in** — slim probes (0.5/1/2/4 s ladder,
+  `--retry-budget`) instead of wasted agent turns.
+- **`draft`** — the draft mark is the author's own to lift, which is why it is
+  a field and not a blocker: a draft with green checks is `CLEAN`, and one
+  whose checks still run is `PENDING`.
+- **`unresolved_threads`** — the count `gh` doesn't expose.
+
+## Design
+
+The full contract — output schema, blocker grammar, the complete
+`mergeStateStatus` decision table, GraphQL queries, and the fingerprint
+canonicalization — lives in [docs/design.md](docs/design.md). Facts there were
+verified against the live GitHub GraphQL schema.
+
+## Development
 
 ```sh
 go build ./... && go vet ./... && go test ./...   # green == CI green
 go build -o prq ./cmd/prq                          # local binary
 ```
+
+## License
+
+[MIT](LICENSE)
