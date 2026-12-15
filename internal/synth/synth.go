@@ -93,10 +93,10 @@ type Input struct {
 	ConvResolution    bool
 	UnresolvedThreads int
 	ThreadsKnown      bool
-	Degraded          []string // design §1.1 row 15 vocabulary
+	Degraded          []string // design §1.1 row 16 vocabulary
 }
 
-// Checks is the check-count gauge (§1.1 row 7, single-PR only).
+// Checks is the check-count gauge (§1.1 row 8, single-PR only).
 type Checks struct {
 	ReqOK   int `json:"req_ok,omitempty"`
 	ReqFail int `json:"req_fail,omitempty"`
@@ -105,7 +105,7 @@ type Checks struct {
 	OptRun  int `json:"opt_run,omitempty"`
 }
 
-// QueueOut is the wire form of the queue field (§1.1 row 14).
+// QueueOut is the wire form of the queue field (§1.1 row 15).
 type QueueOut struct {
 	Position int    `json:"position,omitempty"`
 	State    string `json:"state,omitempty"`
@@ -117,6 +117,7 @@ type QueueOut struct {
 type Report struct {
 	PR                string    `json:"pr"`
 	State             string    `json:"state"`
+	Draft             bool      `json:"draft,omitempty"`
 	FP                string    `json:"fp"`
 	Blockers          []string  `json:"blockers"`
 	Pending           []string  `json:"pending,omitempty"`
@@ -143,7 +144,6 @@ type entry struct {
 
 const (
 	precClosed = iota
-	precDraft
 	precReview
 	precCheck
 	precConflict
@@ -161,6 +161,10 @@ func Synthesize(in Input) Report {
 		Review:   in.ReviewDecision,
 		Degraded: sortedCopy(in.Degraded),
 	}
+	// The draft mark is the author's own to lift, so it is a field and never
+	// a blocker (§2.2): the verdict says what stands between the PR and its
+	// merge once it is marked ready.
+	r.Draft = in.IsDraft && in.PRState == "OPEN"
 	if in.Mergeable != "MERGEABLE" {
 		r.Mergeable = in.Mergeable
 	}
@@ -200,8 +204,9 @@ func Synthesize(in Input) Report {
 	blockers, pending := decompose(&r, in)
 
 	// §2.3 BLOCKED with nothing visible: ready-to-enqueue or the honest
-	// residual blocker.
-	if in.MergeState == "BLOCKED" && len(blockers) == 0 && len(pending) == 0 {
+	// residual blocker. GitHub reports every draft as BLOCKED, so on a draft
+	// the mark itself is the visible cause and neither branch applies.
+	if in.MergeState == "BLOCKED" && !in.IsDraft && len(blockers) == 0 && len(pending) == 0 {
 		reviewOK := in.ReviewDecision == "" || in.ReviewDecision == "APPROVED"
 		if in.QueueEnabled && reviewOK && in.Queue == nil {
 			r.Queue = &QueueOut{Required: true}
@@ -268,11 +273,6 @@ func Summarize(in Input) Report {
 // r and returning the blocker/pending candidate entries.
 func decompose(r *Report, in Input) (blockers, pending []entry) {
 	prNum := in.Number
-
-	if in.IsDraft {
-		blockers = append(blockers, entry{prec: precDraft,
-			text: fmt.Sprintf("draft: marked as draft -> gh pr ready %d -R %s", prNum, in.Repo)})
-	}
 
 	switch in.ReviewDecision {
 	case "CHANGES_REQUESTED":
@@ -555,8 +555,10 @@ func finish(r *Report, in Input, blockers, pending []entry) {
 	}
 	r.NonBlocking = recap(r.NonBlocking, capNonBlocking)
 
-	if r.MergeState = in.MergeState; r.MergeState == r.State {
-		r.MergeState = "" // shown only when the verdict diverges (§1.1 row 13)
+	// Shown only when the verdict diverges (§1.1 row 14). A draft's BLOCKED
+	// is the mark the draft field already carries, so it is not a divergence.
+	if r.MergeState = in.MergeState; r.MergeState == r.State || (r.Draft && r.MergeState == "BLOCKED") {
+		r.MergeState = ""
 	}
 	if !in.ThreadsKnown {
 		r.Degraded = appendToken(r.Degraded, "threads")
@@ -670,8 +672,14 @@ func fingerprint(r *Report, blockers, pending []entry, in Input) string {
 		state = StateClean
 	}
 
-	canonical := "v1|" + r.PR +
+	draft := "0"
+	if r.Draft {
+		draft = "1"
+	}
+
+	canonical := "v2|" + r.PR +
 		"|" + state +
+		"|draft=" + draft +
 		"|" + strings.Join(normB, ";") +
 		"|" + strings.Join(pendingChecks, ";") +
 		"|r=" + review +

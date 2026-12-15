@@ -83,17 +83,31 @@ func TestDecisionTable(t *testing.T) {
 			nonBlock: []string{"check: 'bench' FAILING (optional) -> cifail --run 7 -R o/r", "1 optional checks pending"},
 		},
 		{
-			name: "draft blocks even when GitHub says CLEAN",
+			name: "a draft with nothing else in the way is clean: GitHub's BLOCKED is the mark itself",
 			in: func() Input {
 				i := open()
+				i.MergeState = "BLOCKED"
 				i.IsDraft = true
 				return i
 			},
-			state:    StateBlocked,
-			blockers: []string{"draft: marked as draft -> gh pr ready 1 -R o/r"},
+			state: StateClean,
 		},
 		{
-			name: "blocked draft with codeowner review, precedence order",
+			name: "a draft still waits for its required checks",
+			in: func() Input {
+				i := open()
+				i.MergeState = "BLOCKED"
+				i.IsDraft = true
+				i.RollupPresent = true
+				i.RollupState = "PENDING"
+				i.Contexts = []Context{{Kind: "check", Name: "ci", Status: "IN_PROGRESS", Required: true}}
+				return i
+			},
+			state:   StatePending,
+			pending: []string{"check: 'ci' RUNNING"},
+		},
+		{
+			name: "a draft keeps its real blockers, and the mark is not one of them",
 			in: func() Input {
 				i := open()
 				i.MergeState = "BLOCKED"
@@ -102,11 +116,8 @@ func TestDecisionTable(t *testing.T) {
 				i.CodeOwnerWait = true
 				return i
 			},
-			state: StateBlocked,
-			blockers: []string{
-				"draft: marked as draft -> gh pr ready 1 -R o/r",
-				"review: REVIEW_REQUIRED (codeowners)",
-			},
+			state:    StateBlocked,
+			blockers: []string{"review: REVIEW_REQUIRED (codeowners)"},
 		},
 		{
 			name: "failing required check emits the cifail handoff",
@@ -259,11 +270,11 @@ func TestDecisionTable(t *testing.T) {
 				i := open()
 				i.MergeState = "UNKNOWN"
 				i.Mergeable = "UNKNOWN"
-				i.IsDraft = true
+				i.ReviewDecision = "CHANGES_REQUESTED"
 				return i
 			},
 			state:    StateBlocked,
-			blockers: []string{"draft: marked as draft -> gh pr ready 1 -R o/r"},
+			blockers: []string{"review: CHANGES_REQUESTED"},
 			pending:  []string{"mergeable: still computing (retry budget exhausted)"},
 		},
 		{
@@ -404,9 +415,25 @@ func TestFieldPresence(t *testing.T) {
 	t.Run("merge_state omitted when equal to state", func(t *testing.T) {
 		i := open()
 		i.MergeState = "BLOCKED"
-		i.IsDraft = true
+		i.ReviewDecision = "CHANGES_REQUESTED"
 		if r := Synthesize(i); r.MergeState != "" {
 			t.Errorf("merge_state = %q, want omitted (equals state)", r.MergeState)
+		}
+	})
+	t.Run("merge_state omitted on a draft whose BLOCKED is the mark", func(t *testing.T) {
+		i := open()
+		i.MergeState = "BLOCKED"
+		i.IsDraft = true
+		if r := Synthesize(i); !r.Draft || r.MergeState != "" {
+			t.Errorf("draft = %v, merge_state = %q, want true and omitted", r.Draft, r.MergeState)
+		}
+	})
+	t.Run("draft omitted once the PR is no longer open", func(t *testing.T) {
+		i := open()
+		i.PRState = "MERGED"
+		i.IsDraft = true
+		if r := Synthesize(i); r.Draft {
+			t.Error("draft = true on a merged PR")
 		}
 	})
 	t.Run("merge_state shown when the verdict diverges", func(t *testing.T) {
@@ -424,7 +451,7 @@ func TestFieldPresence(t *testing.T) {
 	t.Run("ci NONE only when blocked without a rollup", func(t *testing.T) {
 		i := open()
 		i.MergeState = "BLOCKED"
-		i.IsDraft = true
+		i.ReviewDecision = "CHANGES_REQUESTED"
 		if r := Synthesize(i); r.CI != "NONE" {
 			t.Errorf("ci = %q, want NONE", r.CI)
 		}
@@ -507,7 +534,10 @@ func TestFingerprint(t *testing.T) {
 		}, "optional failure flipped CLEAN to UNSTABLE")
 	})
 	t.Run("blocker changes wake the loop", func(t *testing.T) {
-		diff(t, func(i *Input) { i.IsDraft = true }, "draft blocker appeared")
+		diff(t, func(i *Input) { i.ReviewDecision = "CHANGES_REQUESTED" }, "review blocker appeared")
+	})
+	t.Run("the draft mark wakes the loop", func(t *testing.T) {
+		diff(t, func(i *Input) { i.MergeState = "BLOCKED"; i.IsDraft = true }, "marked as draft")
 	})
 	t.Run("behind count churn does not wake the loop", func(t *testing.T) {
 		i1 := open()

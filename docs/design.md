@@ -39,7 +39,7 @@ Where proposals A (api-correctness), B (agent-ux), C (robustness) conflicted:
 One JSON object, one line, `\n`-terminated, UTF-8, no ANSI, stdout only. Field order is normative (Go struct order, `json.Encoder` with `SetEscapeHTML(false)`). Two runs against identical facts are byte-identical.
 
 ```json
-{"pr":"cli/cli#13781","state":"BLOCKED","fp":"9f3a1c2b7e4d5a60","blockers":["draft: marked as draft -> gh pr ready 13781 -R cli/cli","review: REVIEW_REQUIRED (codeowners)","check: 'lint' FAILING -> cifail --run 987654 -R cli/cli","behind: 3 commits behind trunk -> gh pr update-branch 13781 -R cli/cli"],"pending":["check: 'build' RUNNING"],"non_blocking":["check: 'benchmark' FAILING (optional) -> cifail --run 987700 -R cli/cli"],"checks":{"req_ok":2,"req_fail":1,"req_run":1,"opt_fail":1},"unresolved_threads":2,"behind_by":3,"ci":"FAILURE","review":"REVIEW_REQUIRED","mergeable":"MERGEABLE","merge_state":"BLOCKED","queue":{"position":3,"state":"AWAITING_CHECKS","eta_s":840},"degraded":["threads"],"final":true,"fp_note":"none of these last two appear together; sample shows shape only"}
+{"pr":"cli/cli#13781","state":"BLOCKED","draft":true,"fp":"9f3a1c2b7e4d5a60","blockers":["review: REVIEW_REQUIRED (codeowners)","check: 'lint' FAILING -> cifail --run 987654 -R cli/cli","behind: 3 commits behind trunk -> gh pr update-branch 13781 -R cli/cli"],"pending":["check: 'build' RUNNING"],"non_blocking":["check: 'benchmark' FAILING (optional) -> cifail --run 987700 -R cli/cli"],"checks":{"req_ok":2,"req_fail":1,"req_run":1,"opt_fail":1},"unresolved_threads":2,"behind_by":3,"ci":"FAILURE","review":"REVIEW_REQUIRED","mergeable":"MERGEABLE","merge_state":"BLOCKED","queue":{"position":3,"state":"AWAITING_CHECKS","eta_s":840},"degraded":["threads"],"final":true,"fp_note":"none of these last two appear together; sample shows shape only"}
 ```
 
 (`fp_note` is illustrative commentary, not a real field.)
@@ -48,20 +48,21 @@ One JSON object, one line, `\n`-terminated, UTF-8, no ANSI, stdout only. Field o
 |---|-------|------|----------|-----------|
 | 1 | `pr` | string `owner/repo#N` | always | canonical key; URL is derivable — no `url` field |
 | 2 | `state` | enum | always | prq verdict: `CLEAN` \| `UNSTABLE` \| `PENDING` \| `BLOCKED` \| `QUEUED` \| `MERGED` \| `CLOSED` \| `UNKNOWN` (§2.1) |
-| 3 | `fp` | 16 lowercase hex | always | fingerprint (§1.4) |
-| 4 | `blockers` | []string | **always, even `[]`** | needs action; grammar §1.3; cap 8, then `"+N more"` |
-| 5 | `pending` | []string | omit if empty | blocks merge but resolves on its own (required checks running, mergeable computing); cap 8 + `"+N more"` |
-| 6 | `non_blocking` | []string | omit if empty | advisory, excluded from fp: optional failing checks (with cifail handoff), `"<k> optional checks pending"` aggregate, hooks note, truncation notices; cap 5 |
-| 7 | `checks` | object | omit if no checks | ints `req_ok,req_fail,req_run,opt_fail,opt_run`, each omitted when 0; sourced from the walked contexts only (≤400; the count aggregates originally planned were not implemented — deviation #5) |
-| 8 | `unresolved_threads` | int | omit when 0 **and** not degraded | client-side count of `isResolved==false` |
-| 9 | `behind_by` | int | omit when 0 or unobtainable | from `baseRef.compare` (D2) |
-| 10 | `ci` | string | omit when no rollup and state not BLOCKED | raw `statusCheckRollup.state` verbatim; literal `"NONE"` when rollup is null (verified null happens: cli/cli#13781) |
-| 11 | `review` | enum | omit when null | raw `reviewDecision`: `APPROVED\|CHANGES_REQUESTED\|REVIEW_REQUIRED`; null = no review requirement (verified null happens) |
-| 12 | `mergeable` | enum | **omit when `MERGEABLE`** | `CONFLICTING` \| `UNKNOWN` only; absence == MERGEABLE |
-| 13 | `merge_state` | enum | omit when equal to `state` | raw `mergeStateStatus`, for transparency when the verdict diverges (e.g. state `CLEAN`, merge_state `HAS_HOOKS`) |
-| 14 | `queue` | object | omit unless relevant | `{"position":N,"state":"<MergeQueueEntryState>","eta_s":N}` (`eta_s` omitted when API null); special form `{"required":true}` when ready-to-enqueue (§2.3 BLOCKED row) |
-| 15 | `degraded` | []string | omit if empty | unavailable signals: `"threads"`, `"required"`, `"merge_state"`, `"checks_truncated"`, `"threads_truncated"`, `"behind"`, `"ghes"` |
-| 16 | `final` | bool | omit unless true | only on MERGED/CLOSED: stop polling regardless of exit code |
+| 3 | `draft` | bool | omit unless true | the PR is open and marked as draft. A field, never a blocker (§2.2): `state` says what stands before the merge once the author runs `gh pr ready` |
+| 4 | `fp` | 16 lowercase hex | always | fingerprint (§1.4) |
+| 5 | `blockers` | []string | **always, even `[]`** | needs action; grammar §1.3; cap 8, then `"+N more"` |
+| 6 | `pending` | []string | omit if empty | blocks merge but resolves on its own (required checks running, mergeable computing); cap 8 + `"+N more"` |
+| 7 | `non_blocking` | []string | omit if empty | advisory, excluded from fp: optional failing checks (with cifail handoff), `"<k> optional checks pending"` aggregate, hooks note, truncation notices; cap 5 |
+| 8 | `checks` | object | omit if no checks | ints `req_ok,req_fail,req_run,opt_fail,opt_run`, each omitted when 0; sourced from the walked contexts only (≤400; the count aggregates originally planned were not implemented — deviation #5) |
+| 9 | `unresolved_threads` | int | omit when 0 **and** not degraded | client-side count of `isResolved==false` |
+| 10 | `behind_by` | int | omit when 0 or unobtainable | from `baseRef.compare` (D2) |
+| 11 | `ci` | string | omit when no rollup and state not BLOCKED | raw `statusCheckRollup.state` verbatim; literal `"NONE"` when rollup is null (verified null happens: cli/cli#13781) |
+| 12 | `review` | enum | omit when null | raw `reviewDecision`: `APPROVED\|CHANGES_REQUESTED\|REVIEW_REQUIRED`; null = no review requirement (verified null happens) |
+| 13 | `mergeable` | enum | **omit when `MERGEABLE`** | `CONFLICTING` \| `UNKNOWN` only; absence == MERGEABLE |
+| 14 | `merge_state` | enum | omit when equal to `state`, and on a draft when `BLOCKED` | raw `mergeStateStatus`, for transparency when the verdict diverges (e.g. state `CLEAN`, merge_state `HAS_HOOKS`). GitHub reports every draft as `BLOCKED`, which `draft` already says |
+| 15 | `queue` | object | omit unless relevant | `{"position":N,"state":"<MergeQueueEntryState>","eta_s":N}` (`eta_s` omitted when API null); special form `{"required":true}` when ready-to-enqueue (§2.3 BLOCKED row) |
+| 16 | `degraded` | []string | omit if empty | unavailable signals: `"threads"`, `"required"`, `"merge_state"`, `"checks_truncated"`, `"threads_truncated"`, `"behind"`, `"ghes"` |
+| 17 | `final` | bool | omit unless true | only on MERGED/CLOSED: stop polling regardless of exit code |
 
 Omission contract: **absence of an omit-when-empty field means its zero value, unless the corresponding signal is listed in `degraded`.**
 
@@ -83,18 +84,17 @@ One object per line, sorted by `pr` (repo asc, number asc). Same schema minus `n
 
 ```
 entry  := topic ": " detail [ " -> " action ]
-topic  := "draft" | "review" | "check" | "checks" | "conflict" | "behind"
+topic  := "review" | "check" | "checks" | "conflict" | "behind"
         | "threads" | "queue" | "blocked" | "closed"
 action := pasteable command or URL only, ≤ 120 chars
 ```
 
-Rules: at most one ` -> ` (ASCII, the safe split token); check names in single quotes, emitted verbatim (only free text — agents must not parse inside quotes); `-R owner/repo` and PR number always embedded in pasteable actions. Entries sorted by fixed topic precedence (`closed < draft < review < check/checks < conflict < behind < threads < queue < blocked`) then bytewise by check name — deterministic.
+Rules: at most one ` -> ` (ASCII, the safe split token); check names in single quotes, emitted verbatim (only free text — agents must not parse inside quotes); `-R owner/repo` and PR number always embedded in pasteable actions. Entries sorted by fixed topic precedence (`closed < review < check/checks < conflict < behind < threads < queue < blocked`) then bytewise by check name — deterministic.
 
 Complete vocabulary (synthesis emits nothing else):
 
 ```
 closed: PR closed without merge
-draft: marked as draft -> gh pr ready <N> -R <o/r>
 review: CHANGES_REQUESTED
 review: REVIEW_REQUIRED
 review: REVIEW_REQUIRED (codeowners)
@@ -122,8 +122,9 @@ non_blocking[] vocabulary: `check: '<name>' FAILING (optional) -> …`, `<k> opt
 `fp = hex(sha256(canonical))[0:16]` where
 
 ```
-canonical = "v1|" + pr
+canonical = "v2|" + pr
           + "|" + state
+          + "|draft=" + ("1" | "0")
           + "|" + join(sort(norm(blockers)), ";")
           + "|" + join(sort(pendingCheckNames), ";")
           + "|r=" + (review // "-")
@@ -134,7 +135,7 @@ canonical = "v1|" + pr
 
 Normalization (`norm`, hashing only, not display): `behind: <N> commits…` → `behind`; pending entries reduce to check name only; the `queue` object is excluded entirely (position/ETA churn is noise; queue entry/exit changes `state`, which is hashed; UNMERGEABLE surfaces as a hashed blocker). Blockers otherwise hashed **verbatim, including cifail run ids** — a re-run of a failing check yields a new fp and wakes the loop to inspect the new failure instance.
 
-Invariant under: field order, pagination order (checks sorted before synthesis), base-branch advancement, queue position/ETA drift, optional-check churn, pushes that don't change the verdict (`headRefOid` excluded — D7), timestamps (never fetched). Changes on: blocker-set change, required-check re-run, state transition, review decision, unresolved-thread count, degradation set. `v1|` prefix: any grammar change bumps to `v2|` and wakes every loop exactly once. Contract: compare for equality only, never decode.
+Invariant under: field order, pagination order (checks sorted before synthesis), base-branch advancement, queue position/ETA drift, optional-check churn, pushes that don't change the verdict (`headRefOid` excluded — D7), timestamps (never fetched). Changes on: blocker-set change, required-check re-run, state transition, the draft mark, review decision, unresolved-thread count, degradation set. `v2|` prefix: a grammar change bumps it and wakes every loop exactly once (`v1|` hashed the draft mark as a blocker). Contract: compare for equality only, never decode.
 
 ### 1.5 Byte budget (measured by designers; enforced by caps + tests)
 
@@ -162,7 +163,7 @@ Pure function `synth.Synthesize(Facts) Verdict`. Evaluation: **terminal gate →
 
 | input | condition | output |
 |---|---|---|
-| `isDraft` | true | blocker `draft: … -> gh pr ready` |
+| `isDraft` | true (OPEN) | field `draft:true`, no blocker and no effect on `state`. The mark is the author's own to lift, and a fleet that keeps every PR a draft until its merge needs the verdict to say what else is in the way |
 | `reviewDecision` | `CHANGES_REQUESTED` | blocker `review: CHANGES_REQUESTED` |
 | | `REVIEW_REQUIRED` | blocker `review: REVIEW_REQUIRED`; suffix ` (codeowners)` iff any `reviewRequests.nodes[].asCodeOwner==true` |
 | | `APPROVED` / null | nothing (field carries it) |
@@ -197,7 +198,7 @@ Dedup: (a) DIRTY/CONFLICTING emit one conflict blocker; (b) queue membership sup
 | `UNSTABLE` | state UNSTABLE; optional failing/pending → non_blocking; mergeable right now | 0 |
 | `BEHIND` | `behind` blocker → BLOCKED | 1 |
 | `DIRTY` | conflict blocker (deduped with `mergeable==CONFLICTING`) → BLOCKED | 1 |
-| `BLOCKED` | **no direct blocker.** Full §2.2 decomposition. If it yields nothing and pending[] is empty: (a) if `isMergeQueueEnabled` ∧ rollup ok ∧ review ok → state CLEAN + `queue:{"required":true}` + non_blocking `queue: ready to enqueue …` (next verb is enqueue, not merge — UNVERIFIED inference, see final section); (b) else residual blocker `blocked: cause not visible to this token (…; <K> unresolved threads)` — the honest answer to cli/cli#10775, verified real on cli/cli#13665 (APPROVED + all-green + still BLOCKED) | 1/2/0 |
+| `BLOCKED` | **no direct blocker.** Full §2.2 decomposition. On a draft that is the whole handling: GitHub reports every draft as `BLOCKED` (measured 2026-12-15 on akira-toriyama/prmap#19, with required checks running and again with all of them green), so the mark is the visible cause and neither (a) nor (b) applies. Otherwise, if it yields nothing and pending[] is empty: (a) if `isMergeQueueEnabled` ∧ rollup ok ∧ review ok → state CLEAN + `queue:{"required":true}` + non_blocking `queue: ready to enqueue …` (next verb is enqueue, not merge — UNVERIFIED inference, see final section); (b) else residual blocker `blocked: cause not visible to this token (…; <K> unresolved threads)` — the honest answer to cli/cli#10775, verified real on cli/cli#13665 (APPROVED + all-green + still BLOCKED) | 1/2/0 |
 | `UNKNOWN` | OPEN → retry loop §3.3; non-OPEN → ignored. After budget: component blockers win if present (BLOCKED/1); else state UNKNOWN + pending `mergeable: still computing …` | 1/2 |
 
 ### 2.4 Degraded handling
@@ -356,7 +357,7 @@ No `--json` (JSON is the output), no color/TTY handling, no `--watch` (loops liv
 
 | code | meaning | exact condition |
 |---|---|---|
-| **0** | nothing prevents merge | state ∈ {CLEAN, UNSTABLE, MERGED} and rule-3 below doesn't fire. MERGED = 0 + `final:true` |
+| **0** | nothing prevents merge | state ∈ {CLEAN, UNSTABLE, MERGED} and rule-3 below doesn't fire. MERGED = 0 + `final:true`. With `draft:true` the merge still needs `gh pr ready` first |
 | **1** | blocked; an actor must act | state ∈ {BLOCKED, CLOSED} (incl. queue UNMERGEABLE). **Degraded inputs never downgrade a 1** — visible blockers are trustworthy |
 | **2** | time will change it; poll again | state ∈ {PENDING, QUEUED, UNKNOWN} with `degraded` empty |
 | **3** | verdict not certifiable / auth | (a) `degraded` non-empty **and** computed state ∈ {CLEAN, UNSTABLE, PENDING, QUEUED, UNKNOWN} — a loop must never treat an unverifiable green as mergeable; (b) hard permission failures: HTTP 401, `FORBIDDEN` on the pullRequest path, SAML enforcement, repo/PR `NOT_FOUND` (masks private-vs-missing — verified) |
@@ -365,7 +366,7 @@ No `--json` (JSON is the output), no color/TTY handling, no `--watch` (loops liv
 
 `--mine` rollup: 4 if the whole invocation failed; else 3 if any line would exit 3; else 1 if any 1; else 2 if any 2; else 0. (Certifiability > blockedness > pendingness.) Per-PR failures become error lines, not invocation failures, unless all targets failed.
 
-Agent next-action map: 0 → merge (or enqueue if `queue.required`) / stop; 1 → execute blockers in order (each carries its own command where one exists); 2 → sleep, re-poll, diff `fp`; 3 → fix auth / escalate; 4 → retry later or read stderr; 64 → fix invocation.
+Agent next-action map: 0 → merge (after `gh pr ready` if `draft`; or enqueue if `queue.required`) / stop; 1 → execute blockers in order (each carries its own command where one exists); 2 → sleep, re-poll, diff `fp`; 3 → fix auth / escalate; 4 → retry later or read stderr; 64 → fix invocation.
 
 ### 4.4 stderr contract
 
@@ -417,8 +418,8 @@ Test seams (both used):
 | # | case | fixture/source | asserts |
 |---|---|---|---|
 | 1 | clean PR | synthetic | exact stdout, `blockers:[]`, exit 0, ≤120 B |
-| 2 | draft + failing required + behind + threads | synthetic busy | 4 blockers in precedence order, exact cifail string, len ≤ 1024 |
-| 3 | checkless (`statusCheckRollup:null`) | live #13781 capture | `ci:"NONE"`, draft blocker only |
+| 2 | review + failing required + behind + threads | synthetic busy | 4 blockers in precedence order, exact cifail string, len ≤ 1024 |
+| 3 | checkless draft (`statusCheckRollup:null`) | live #13781 capture | `ci:"NONE"`, `draft:true`, review blocker only |
 | 4 | BLOCKED with all-green / zero required contexts | live #13665/#13787 captures | residual `blocked:` blocker; with BPR fixture → `MISSING` blockers instead |
 | 5 | app check with null `workflowRun` | mutated #13665 | detailsUrl fallback form |
 | 6 | merged PR | live #13786 capture | MERGED, `final:true`, exit 0, **zero retry requests** despite UNKNOWN |
@@ -471,7 +472,7 @@ Test seams (both used):
    `rate_limited`/exit 4 with `retry_after_s` surfaced when the header is
    present; the caller owns the sleep.
 4. **`unresolved_threads` is omitted when 0 or unknown** — the `degraded`
-   token carries the unknown case (§1.1 row 8 simplification).
+   token carries the unknown case (§1.1 row 9 simplification).
 5. **`checks` counts come from the walked contexts only** (≤400); past the cap
    `checks_truncated` is the honest signal (aggregate reconciliation deferred),
    and no `+N more checks not shown` non_blocking notice accompanies it — the

@@ -127,7 +127,7 @@ func retryAfter(e *api.HTTPError) int {
 }
 
 // optionalFields maps response sub-trees prq can answer without to their
-// degraded-vocabulary token (design §1.1 row 15; "checks" is a documented v1
+// degraded-vocabulary token (design §1.1 row 16; "checks" is a documented v1
 // addition for a wholly unreadable rollup). An empty token degrades silently:
 // the subtree is pure enrichment (behind counts, codeowner suffix) whose loss
 // synthesis either re-reports itself or safely ignores.
