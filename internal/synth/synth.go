@@ -163,7 +163,8 @@ func Synthesize(in Input) Report {
 	}
 	// The draft mark is the author's own to lift, so it is a field and never
 	// a blocker (§2.2): the verdict says what stands between the PR and its
-	// merge once it is marked ready.
+	// merge once it is marked ready. GitHub's merge state leaves the mark out
+	// too, so nothing below has to discount it.
 	r.Draft = in.IsDraft && in.PRState == "OPEN"
 	if in.Mergeable != "MERGEABLE" {
 		r.Mergeable = in.Mergeable
@@ -204,9 +205,8 @@ func Synthesize(in Input) Report {
 	blockers, pending := decompose(&r, in)
 
 	// §2.3 BLOCKED with nothing visible: ready-to-enqueue or the honest
-	// residual blocker. GitHub reports every draft as BLOCKED, so on a draft
-	// the mark itself is the visible cause and neither branch applies.
-	if in.MergeState == "BLOCKED" && !in.IsDraft && len(blockers) == 0 && len(pending) == 0 {
+	// residual blocker.
+	if in.MergeState == "BLOCKED" && len(blockers) == 0 && len(pending) == 0 {
 		reviewOK := in.ReviewDecision == "" || in.ReviewDecision == "APPROVED"
 		if in.QueueEnabled && reviewOK && in.Queue == nil {
 			r.Queue = &QueueOut{Required: true}
@@ -555,10 +555,8 @@ func finish(r *Report, in Input, blockers, pending []entry) {
 	}
 	r.NonBlocking = recap(r.NonBlocking, capNonBlocking)
 
-	// Shown only when the verdict diverges (§1.1 row 14). A draft's BLOCKED
-	// is the mark the draft field already carries, so it is not a divergence.
-	if r.MergeState = in.MergeState; r.MergeState == r.State || (r.Draft && r.MergeState == "BLOCKED") {
-		r.MergeState = ""
+	if r.MergeState = in.MergeState; r.MergeState == r.State {
+		r.MergeState = "" // shown only when the verdict diverges (§1.1 row 14)
 	}
 	if !in.ThreadsKnown {
 		r.Degraded = appendToken(r.Degraded, "threads")

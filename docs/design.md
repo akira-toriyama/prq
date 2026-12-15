@@ -59,7 +59,7 @@ One JSON object, one line, `\n`-terminated, UTF-8, no ANSI, stdout only. Field o
 | 11 | `ci` | string | omit when no rollup and state not BLOCKED | raw `statusCheckRollup.state` verbatim; literal `"NONE"` when rollup is null (verified null happens: cli/cli#13781) |
 | 12 | `review` | enum | omit when null | raw `reviewDecision`: `APPROVED\|CHANGES_REQUESTED\|REVIEW_REQUIRED`; null = no review requirement (verified null happens) |
 | 13 | `mergeable` | enum | **omit when `MERGEABLE`** | `CONFLICTING` \| `UNKNOWN` only; absence == MERGEABLE |
-| 14 | `merge_state` | enum | omit when equal to `state`, and on a draft when `BLOCKED` | raw `mergeStateStatus`, for transparency when the verdict diverges (e.g. state `CLEAN`, merge_state `HAS_HOOKS`). GitHub reports every draft as `BLOCKED`, which `draft` already says |
+| 14 | `merge_state` | enum | omit when equal to `state` | raw `mergeStateStatus`, for transparency when the verdict diverges (e.g. state `CLEAN`, merge_state `HAS_HOOKS`) |
 | 15 | `queue` | object | omit unless relevant | `{"position":N,"state":"<MergeQueueEntryState>","eta_s":N}` (`eta_s` omitted when API null); special form `{"required":true}` when ready-to-enqueue (§2.3 BLOCKED row) |
 | 16 | `degraded` | []string | omit if empty | unavailable signals: `"threads"`, `"required"`, `"merge_state"`, `"checks_truncated"`, `"threads_truncated"`, `"behind"`, `"ghes"` |
 | 17 | `final` | bool | omit unless true | only on MERGED/CLOSED: stop polling regardless of exit code |
@@ -163,7 +163,7 @@ Pure function `synth.Synthesize(Facts) Verdict`. Evaluation: **terminal gate →
 
 | input | condition | output |
 |---|---|---|
-| `isDraft` | true (OPEN) | field `draft:true`, no blocker and no effect on `state`. The mark is the author's own to lift, and a fleet that keeps every PR a draft until its merge needs the verdict to say what else is in the way |
+| `isDraft` | true (OPEN) | field `draft:true`, no blocker and no effect on `state`. The mark is the author's own to lift, and a fleet that keeps every PR a draft until its merge needs the verdict to say what else is in the way. `mergeStateStatus` leaves the mark out as well: a draft reads `BLOCKED` while a required check runs and `CLEAN` once all are green (measured 2026-12-15 on akira-toriyama/prmap#19) |
 | `reviewDecision` | `CHANGES_REQUESTED` | blocker `review: CHANGES_REQUESTED` |
 | | `REVIEW_REQUIRED` | blocker `review: REVIEW_REQUIRED`; suffix ` (codeowners)` iff any `reviewRequests.nodes[].asCodeOwner==true` |
 | | `APPROVED` / null | nothing (field carries it) |
@@ -198,7 +198,7 @@ Dedup: (a) DIRTY/CONFLICTING emit one conflict blocker; (b) queue membership sup
 | `UNSTABLE` | state UNSTABLE; optional failing/pending → non_blocking; mergeable right now | 0 |
 | `BEHIND` | `behind` blocker → BLOCKED | 1 |
 | `DIRTY` | conflict blocker (deduped with `mergeable==CONFLICTING`) → BLOCKED | 1 |
-| `BLOCKED` | **no direct blocker.** Full §2.2 decomposition. On a draft that is the whole handling: GitHub reports every draft as `BLOCKED` (measured 2026-12-15 on akira-toriyama/prmap#19, with required checks running and again with all of them green), so the mark is the visible cause and neither (a) nor (b) applies. Otherwise, if it yields nothing and pending[] is empty: (a) if `isMergeQueueEnabled` ∧ rollup ok ∧ review ok → state CLEAN + `queue:{"required":true}` + non_blocking `queue: ready to enqueue …` (next verb is enqueue, not merge — UNVERIFIED inference, see final section); (b) else residual blocker `blocked: cause not visible to this token (…; <K> unresolved threads)` — the honest answer to cli/cli#10775, verified real on cli/cli#13665 (APPROVED + all-green + still BLOCKED) | 1/2/0 |
+| `BLOCKED` | **no direct blocker.** Full §2.2 decomposition. If it yields nothing and pending[] is empty: (a) if `isMergeQueueEnabled` ∧ rollup ok ∧ review ok → state CLEAN + `queue:{"required":true}` + non_blocking `queue: ready to enqueue …` (next verb is enqueue, not merge — UNVERIFIED inference, see final section); (b) else residual blocker `blocked: cause not visible to this token (…; <K> unresolved threads)` — the honest answer to cli/cli#10775, verified real on cli/cli#13665 (APPROVED + all-green + still BLOCKED) | 1/2/0 |
 | `UNKNOWN` | OPEN → retry loop §3.3; non-OPEN → ignored. After budget: component blockers win if present (BLOCKED/1); else state UNKNOWN + pending `mergeable: still computing …` | 1/2 |
 
 ### 2.4 Degraded handling

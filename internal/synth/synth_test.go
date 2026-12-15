@@ -83,10 +83,9 @@ func TestDecisionTable(t *testing.T) {
 			nonBlock: []string{"check: 'bench' FAILING (optional) -> cifail --run 7 -R o/r", "1 optional checks pending"},
 		},
 		{
-			name: "a draft with nothing else in the way is clean: GitHub's BLOCKED is the mark itself",
+			name: "a draft with nothing else in the way is clean",
 			in: func() Input {
 				i := open()
-				i.MergeState = "BLOCKED"
 				i.IsDraft = true
 				return i
 			},
@@ -420,12 +419,11 @@ func TestFieldPresence(t *testing.T) {
 			t.Errorf("merge_state = %q, want omitted (equals state)", r.MergeState)
 		}
 	})
-	t.Run("merge_state omitted on a draft whose BLOCKED is the mark", func(t *testing.T) {
+	t.Run("draft set on an open draft", func(t *testing.T) {
 		i := open()
-		i.MergeState = "BLOCKED"
 		i.IsDraft = true
-		if r := Synthesize(i); !r.Draft || r.MergeState != "" {
-			t.Errorf("draft = %v, merge_state = %q, want true and omitted", r.Draft, r.MergeState)
+		if r := Synthesize(i); !r.Draft {
+			t.Error("draft = false on an open draft")
 		}
 	})
 	t.Run("draft omitted once the PR is no longer open", func(t *testing.T) {
@@ -537,7 +535,7 @@ func TestFingerprint(t *testing.T) {
 		diff(t, func(i *Input) { i.ReviewDecision = "CHANGES_REQUESTED" }, "review blocker appeared")
 	})
 	t.Run("the draft mark wakes the loop", func(t *testing.T) {
-		diff(t, func(i *Input) { i.MergeState = "BLOCKED"; i.IsDraft = true }, "marked as draft")
+		diff(t, func(i *Input) { i.IsDraft = true }, "marked as draft")
 	})
 	t.Run("behind count churn does not wake the loop", func(t *testing.T) {
 		i1 := open()
