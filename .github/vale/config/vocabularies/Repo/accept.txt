@@ -1,0 +1,23 @@
+# Words this repository uses that Vale does not know, one per line.
+asc
+blockedness
+bytewise
+canonicalization
+Certifiability
+checkless
+codeowner
+detailsUrl
+enqueueable
+GC'd
+isRequired
+len
+merge_state
+mergeability
+mss
+non_blocking
+nulled
+pasteable
+pendingness
+pullRequest
+reviewThreads
+targetUrl
