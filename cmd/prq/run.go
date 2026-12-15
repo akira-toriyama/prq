@@ -19,6 +19,11 @@ import (
 
 const usage = `prq — one-call PR state synthesis: why is this PR blocked?
 
+Use prq to learn in one call whether a pull request can merge and what stands
+in the way. prq is read-only: it never merges, re-runs or changes anything. A
+blocker prints the command that acts on it, such as "gh pr update-branch" or,
+for a failing check, "cifail --run <id> -R <repo>".
+
 usage:
   prq [<number> | <pr-url> | owner/repo#N | <branch>] [-R owner/repo]
   prq --mine [--repos owner/a,owner/b] [--limit N]
@@ -33,9 +38,28 @@ flags:
       --timeout dur        whole-invocation deadline (default 30s)
       --version            print version
 
-output: JSON on stdout; errors as one JSON object on stderr.
-exit: 0 clean/merged · 1 blocked/closed · 2 pending/queued/unknown ·
-      3 auth or unverifiable verdict · 4 transient failure · 64 usage
+output: one JSON object on one line of stdout; an error is one JSON object on
+stderr. The fields to branch on:
+  state      CLEAN, UNSTABLE, PENDING, BLOCKED, QUEUED, MERGED, CLOSED or UNKNOWN
+  blockers   what an actor must do, each with its command where one exists;
+             always present, [] when there is none
+  pending    what resolves on its own: wait, then run prq again
+  draft      true on a draft. A field, never a blocker: state says what stands
+             before the merge once "gh pr ready" has run
+  fp         a fingerprint of the actionable state: a polling loop compares
+             two runs for equality
+  degraded   the signals prq could not read; with any listed, an open pull
+             request that is not BLOCKED exits 3
+The other fields and the blocker grammar:
+  https://github.com/akira-toriyama/prq/blob/main/docs/design.md
+
+exit: 0 nothing prevents the merge (CLEAN, UNSTABLE, MERGED); with
+        "draft":true, run "gh pr ready" first
+      1 blocked, an actor must act (BLOCKED, CLOSED)
+      2 time will change it, poll again (PENDING, QUEUED, UNKNOWN)
+      3 auth or permission failure, or a verdict prq cannot certify
+      4 transient failure, retrying later is meaningful
+      64 usage
 `
 
 // deps carries every ambient dependency so tests can fake the world.
