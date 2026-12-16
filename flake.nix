@@ -23,13 +23,26 @@
         version = "dev";
         rev = self.shortRev or self.dirtyShortRev or "unknown";
         v = "github.com/akira-toriyama/prq/internal/version";
+        # nixos-unstable ships go 1.27.4, whose standard library has four
+        # vulnerabilities that govulncheck finds in prq and go 1.27.5 fixes, so
+        # an older go is rebuilt from the 1.27.5 source. Once flake.lock moves to
+        # a nixpkgs with go 1.27.5 or later, this is pkgs.go: delete the override.
+        go =
+          if pkgs.lib.versionAtLeast pkgs.go.version "1.27.5" then pkgs.go
+          else pkgs.go.overrideAttrs (finalAttrs: _: {
+            version = "1.27.5";
+            src = pkgs.fetchurl {
+              url = "https://go.dev/dl/go${finalAttrs.version}.src.tar.gz";
+              hash = "sha256-cri6xmlmaxpycG8HA7q/iTbzFhg6/UzcR5rbKlmzR3k=";
+            };
+          });
       in
       {
         # The Nix sandbox cannot download toolchains, so the builder's own go IS
-        # the build toolchain: this path builds with the Go the locked nixpkgs
-        # ships, not with go.mod's `toolchain` line. A stdlib security fix reaches
-        # it when flake.lock moves to a nixpkgs whose go is at or past that line.
-        packages.default = pkgs.buildGoModule {
+        # the build toolchain: this path builds with the `go` above, not with
+        # go.mod's `toolchain` line. Keep `go` at or past that line, or a stdlib
+        # security fix does not reach this path.
+        packages.default = (pkgs.buildGoModule.override { inherit go; }) {
           pname = "prq";
           inherit version;
           src = ./.;
@@ -57,9 +70,9 @@
         devShells.default = pkgs.mkShell {
           # go (not a pinned go_1_xx — nixpkgs removes EOL versions): a local go
           # at or past go.mod's `toolchain` line satisfies it with no download
-          # (downloaded toolchains do not run on non-FHS NixOS), so keep the lock
-          # at a nixpkgs whose go is at least that line.
-          packages = [ pkgs.go pkgs.golangci-lint pkgs.goreleaser pkgs.git-cliff pkgs.govulncheck ];
+          # (downloaded toolchains do not run on non-FHS NixOS), so this is the
+          # `go` above.
+          packages = [ go pkgs.golangci-lint pkgs.goreleaser pkgs.git-cliff pkgs.govulncheck ];
         };
       });
 }
