@@ -67,6 +67,11 @@ targets and flags, the fields to branch on (`state`, `blockers`, `pending`,
 `draft`, `fp`, `degraded`), the exit codes, and what goes to stdout and to
 stderr.
 
+**Compatibility.** These change only with a new major version: the flags, the exit
+codes, the JSON fields with their meaning, the values of `state`, and the form of a
+blocker line. A minor version can add a field or a flag. The value of `fp` can
+change in any version, so a loop that compares it can wake once after an upgrade.
+
 What `-h` has no room for:
 
 - **`fp`** — queue-position drift, base-branch advancement, optional-check
