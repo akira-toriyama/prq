@@ -62,7 +62,6 @@ exit: 0 nothing prevents the merge (CLEAN, UNSTABLE, MERGED); with
       64 usage
 `
 
-// deps carries every ambient dependency so tests can fake the world.
 type deps struct {
 	client        func() (gh.Doer, error)
 	currentRepo   func() (host, owner, name string, err error)
@@ -240,7 +239,6 @@ func exitForReport(r synth.Report) int {
 	return code
 }
 
-// rollupRank orders exit codes by --mine severity: 3 > 1 > 2 > 0.
 func rollupRank(code int) int {
 	switch code {
 	case 3:
@@ -253,8 +251,8 @@ func rollupRank(code int) int {
 	return 0
 }
 
-// resolveTarget turns (repo flag, positional, ambient git state) into a
-// concrete owner/name plus either a PR number or a branch to resolve.
+// resolveTarget returns a PR number, or a branch when only GitHub can say which
+// pull request is meant.
 func resolveTarget(d deps, repoFlag, target string) (owner, name string, number int, branch string, ghes bool, err error) {
 	if strings.Contains(target, "github.com/") {
 		owner, name, number, err = parsePRURL(target)
@@ -317,7 +315,6 @@ func parsePRURL(raw string) (owner, name string, number int, err error) {
 	return parts[0], parts[1], number, nil
 }
 
-// parseRepoNumber accepts the owner/repo#N selector.
 func parseRepoNumber(s string) (owner, name string, number int, ok bool) {
 	repo, num, found := strings.Cut(s, "#")
 	if !found {
@@ -366,7 +363,6 @@ func emitUsage(stderr io.Writer, msg string) int {
 	return 64
 }
 
-// emit maps an error to the exit-code taxonomy and writes the error object.
 func emit(stderr io.Writer, err error) int {
 	var ghErr *gh.Error
 	var nfErr *gh.NotFoundError

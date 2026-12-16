@@ -85,7 +85,7 @@ func TestRunSingleGolden(t *testing.T) {
 	if len(doc.FP) != 16 {
 		t.Errorf("fp = %q, want 16 hex chars", doc.FP)
 	}
-	// Determinism: field order fixed, one line, LF-terminated.
+	// The field order is part of the contract (§1.1).
 	if !strings.HasPrefix(got, `{"pr":"cli/cli#13781","state":"BLOCKED","draft":true,"fp":"`) || !strings.HasSuffix(got, "}\n") {
 		t.Errorf("wire shape drifted: %s", got)
 	}
@@ -438,8 +438,7 @@ func TestRunReposWithOnlyEmptyEntriesIsUsage(t *testing.T) {
 	}
 }
 
-// TestRunExitTwoPollAgain covers the §4.3 "time will change it" exit code — the
-// polling contract every babysit loop rides on — for each of its three states.
+// A polling loop keeps going on exit 2 and stops on anything else (§4.3).
 func TestRunExitTwoPollAgain(t *testing.T) {
 	t.Run("queued PR", func(t *testing.T) {
 		body := `{"repository":{"pullRequest":{
@@ -490,9 +489,8 @@ func TestRunExitTwoPollAgain(t *testing.T) {
 	})
 }
 
-// TestRunGHESDegradedSoftThree exercises the non-github.com host path: a clean
-// verdict on a GHES host carries degraded:["ghes"], which is not certifiable
-// (soft-3) — a loop must not treat an unverifiable green as mergeable.
+// GHES is out of scope (§4.4): prq answers as well as it can, but a green verdict
+// there is not certified, so it must not exit 0.
 func TestRunGHESDegradedSoftThree(t *testing.T) {
 	resolve := `{"repository":{"pullRequests":{"nodes":[{"number":1,"isCrossRepository":false}]}}}`
 	body := `{"repository":{"pullRequest":{

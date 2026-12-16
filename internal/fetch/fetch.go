@@ -15,9 +15,9 @@ import (
 // SleepFunc lets tests replace the retry backoff.
 type SleepFunc func(time.Duration)
 
-// ladder is the §3.3 retry schedule for mergeable == UNKNOWN: after the full
-// query, up to 4 slim probes preceded by these sleeps, stopping when the next
-// sleep would exceed the caller's budget (default 8s).
+// ladder is the §3.3 retry schedule for mergeable == UNKNOWN: GitHub computes
+// mergeability in the background once someone asks, so asking again soon is what
+// gets the answer.
 var ladder = []time.Duration{500 * time.Millisecond, 1 * time.Second, 2 * time.Second, 4 * time.Second}
 
 // Pagination caps (§3.2): contexts 4×100, threads 5×100; past the cap the
@@ -94,7 +94,7 @@ query PRState($owner: String!, $name: String!, $number: Int!, $headRef: String!)
   }
 }`
 
-// probeQuery is the §3.3 slim retry probe (~120 B response, cost 1).
+// probeQuery is slim because the ladder may send it four times (§3.3).
 const probeQuery = `
 query PRProbe($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -144,7 +144,7 @@ type pageInfo struct {
 
 type ctxNode struct {
 	Typename string `json:"__typename"`
-	// CheckRun
+	// Set on a CheckRun.
 	Name       string `json:"name"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
@@ -155,7 +155,7 @@ type ctxNode struct {
 			DatabaseID int64 `json:"databaseId"`
 		} `json:"workflowRun"`
 	} `json:"checkSuite"`
-	// StatusContext
+	// Set on a StatusContext.
 	Context   string `json:"context"`
 	State     string `json:"state"`
 	TargetURL string `json:"targetUrl"`
@@ -221,9 +221,9 @@ type prCoreResp struct {
 	} `json:"repository"`
 }
 
-// PR fetches and normalizes one pull request. retryBudget bounds the
-// mergeable-UNKNOWN probe loop (0 disables it). Degraded conditions are
-// recorded in the returned Input, not returned as errors.
+// PR fetches one pull request. What the token cannot read is recorded in the
+// Input's Degraded and not returned as an error, because most verdicts stand
+// without it.
 func PR(ctx context.Context, c gh.Doer, sleep SleepFunc, owner, name string, number int, retryBudget time.Duration) (synth.Input, error) {
 	what := fmt.Sprintf("%s/%s#%d", owner, name, number)
 	vars := map[string]interface{}{
@@ -306,7 +306,6 @@ func fetchProbe(ctx context.Context, c gh.Doer, vars map[string]interface{}, wha
 	return resp.Repository.PullRequest, nil
 }
 
-// normalize maps the raw GraphQL node onto synth's Input.
 func normalize(pr *prNode, repo string) synth.Input {
 	in := synth.Input{
 		Repo:           repo,
@@ -389,8 +388,8 @@ func appendContexts(dst []synth.Context, nodes []ctxNode) []synth.Context {
 	return dst
 }
 
-// paginate follows the thread and context cursors left open by the core
-// query, up to the §3.2 caps; failures and cap overruns degrade the output.
+// paginate reports a failure or a cap overrun (§3.2) as degraded output, so what
+// the pages before it showed still reaches the verdict.
 func paginate(ctx context.Context, c gh.Doer, vars map[string]interface{}, pr *prNode, in *synth.Input) {
 	tp := pr.ReviewThreads.PageInfo
 	for page := 2; tp.HasNextPage; page++ {
