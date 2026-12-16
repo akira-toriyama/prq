@@ -7,7 +7,6 @@ import (
 	"testing"
 )
 
-// open returns a minimal open-PR input; tests mutate what they care about.
 func open() Input {
 	return Input{
 		Repo:          "o/r",

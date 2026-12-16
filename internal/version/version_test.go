@@ -2,17 +2,14 @@ package version
 
 import "testing"
 
-// A from-source build (no -ldflags injection) reports Version "dev"; Resolve may
-// backfill Commit/Date from the test binary's VCS stamp but must never panic and
-// must leave the tag untouched.
+// Whether a test binary carries VCS stamps depends on the toolchain, so this
+// cannot assert the commit or the date.
 func TestResolveDefaultsToDev(t *testing.T) {
 	if got := Resolve().Version; got != "dev" {
 		t.Errorf("Version = %q, want %q", got, "dev")
 	}
 }
 
-// String must render each identity shape: bare tag, +short commit (7-char
-// truncation), +date, and +modified, plus the early return when no commit is set.
 func TestInfoString(t *testing.T) {
 	cases := []struct {
 		name string

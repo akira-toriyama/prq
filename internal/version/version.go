@@ -7,20 +7,13 @@ package version
 
 import "runtime/debug"
 
-// Build identity, injected by the linker at release/install time. Do not set
-// these here: "dev" with empty Commit/Date is the only shape a bare `go build`
-// starts from — Resolve then backfills Commit/Date from the Go VCS stamp.
+// Set only by the linker. A value written here would go stale.
 var (
-	// Version is the semver tag of the build; "dev" from source.
 	Version = "dev"
-	// Commit is the full VCS revision the binary was built from.
-	Commit = ""
-	// Date is the commit/build timestamp (RFC 3339).
-	Date = ""
+	Commit  = ""
+	Date    = ""
 )
 
-// Info is the resolved build identity: the ldflags values, with Commit/Date
-// backfilled from the Go build's VCS stamp when they were not injected.
 type Info struct {
 	Version  string `json:"version"`
 	Commit   string `json:"commit"`
@@ -28,9 +21,6 @@ type Info struct {
 	Modified bool   `json:"modified"`
 }
 
-// Resolve reads the injected build vars and, when Commit or Date is missing,
-// falls back to runtime/debug.ReadBuildInfo (vcs.revision/vcs.time/
-// vcs.modified). It never panics and is safe to call repeatedly.
 func Resolve() Info {
 	info := Info{Version: Version, Commit: Commit, Date: Date}
 	if info.Commit != "" && info.Date != "" {
@@ -59,8 +49,6 @@ func Resolve() Info {
 	return info
 }
 
-// String renders the identity as one human line, e.g.
-// "dev (abc1234, 2026-07-10T00:00:00Z)".
 func (i Info) String() string {
 	s := i.Version
 	if i.Commit == "" {

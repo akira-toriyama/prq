@@ -15,8 +15,8 @@ import (
 	"github.com/cli/go-gh/v2/pkg/api"
 )
 
-// Doer is the one seam between prq and the GitHub GraphQL API. The real
-// implementation wraps go-gh's *api.GraphQLClient; tests substitute a fake.
+// Doer is the one seam between prq and the GitHub GraphQL API, so that everything
+// behind it runs in tests without a network.
 type Doer interface {
 	Do(ctx context.Context, query string, variables map[string]interface{}, response interface{}) error
 }
@@ -27,8 +27,8 @@ func (c client) Do(ctx context.Context, query string, variables map[string]inter
 	return c.gql.DoWithContext(ctx, query, variables, response)
 }
 
-// NewClient builds a GraphQL client from the ambient gh CLI auth
-// (keyring/config/GH_TOKEN — the same resolution gh itself uses).
+// NewClient takes the credentials the way gh does (keyring, config, GH_TOKEN), so
+// prq needs no setup of its own.
 func NewClient() (Doer, error) {
 	gql, err := api.NewGraphQLClient(api.ClientOptions{})
 	if err != nil {
@@ -205,7 +205,6 @@ func Partial(err error) (degraded bool, tokens []string) {
 	return true, tokens
 }
 
-// Wrap builds a generic classified error for non-transport failures.
 func Wrap(code string, exit int, format string, args ...interface{}) *Error {
 	return &Error{Code: code, Exit: exit, Message: fmt.Sprintf(format, args...)}
 }

@@ -54,11 +54,9 @@ func originRepo() (host, owner, name string, err error) {
 	return parseOriginURL(strings.TrimSpace(string(out)))
 }
 
-// parseOriginURL extracts (host, owner, name) from the common git remote URL
-// forms: scp-style (git@HOST:owner/repo.git, HOST:owner/repo.git), ssh://,
-// and https://. Only hosts that are — or alias — github.com are accepted
-// ("github.com", "github.com.personal", …); anything else is not ours to
-// guess.
+// parseOriginURL accepts only hosts that are github.com or an SSH alias of it
+// ("github.com.personal"): what any other host stands for is in the user's SSH
+// config, and a wrong guess would report on someone else's repository.
 func parseOriginURL(url string) (host, owner, name string, err error) {
 	s := url
 	for _, scheme := range []string{"ssh://", "git+ssh://", "git://", "https://", "http://"} {

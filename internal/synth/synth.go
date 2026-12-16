@@ -45,14 +45,12 @@ const (
 	maxLineRunes   = 140
 )
 
-// Queue is the PR's merge-queue entry.
 type Queue struct {
 	Position int
 	State    string // MergeQueueEntryState
 	ETASec   int    // estimatedTimeToMerge seconds; -1 = null
 }
 
-// Context is one entry of the head commit's status-check rollup.
 type Context struct {
 	Kind       string // "check" (CheckRun) | "status" (StatusContext)
 	Name       string
@@ -63,7 +61,8 @@ type Context struct {
 	URL        string // detailsUrl / targetUrl
 }
 
-// Input is the normalized, transport-free view of one pull request.
+// Input holds no GraphQL types, so the decision tables can be tested on plain
+// values.
 type Input struct {
 	Repo           string // owner/name
 	Number         int
@@ -134,7 +133,6 @@ type Report struct {
 	Final             bool      `json:"final,omitempty"`
 }
 
-// entry is a blocker/pending line before precedence sorting.
 type entry struct {
 	prec    int    // topic precedence (§1.3)
 	key     string // secondary sort key (check name, bytewise)
@@ -153,7 +151,6 @@ const (
 	precBlocked
 )
 
-// Synthesize applies the §2 tables to one PR.
 func Synthesize(in Input) Report {
 	r := Report{
 		PR:       fmt.Sprintf("%s#%d", in.Repo, in.Number),
@@ -269,8 +266,8 @@ func Summarize(in Input) Report {
 	return r
 }
 
-// decompose runs the §2.2 additive rows, filling non_blocking/checks/queue on
-// r and returning the blocker/pending candidate entries.
+// decompose runs the §2.2 additive rows. Blockers and pending lines are returned
+// and not written to r, because the fingerprint needs them before the caps.
 func decompose(r *Report, in Input) (blockers, pending []entry) {
 	prNum := in.Number
 
@@ -407,7 +404,7 @@ func analyzeContexts(r *Report, in Input) (blockers, pending []entry, counts Che
 		unknownReq := !in.RequiredKnown
 		suffix := ""
 		if unknownReq && !mergeableState {
-			// Conservative fallback: treat as required, say so.
+			// Over-block and say so, rather than report a false green (§2.4).
 			required = true
 			suffix = " (required?)"
 		}
@@ -568,8 +565,7 @@ func finish(r *Report, in Input, blockers, pending []entry) {
 	r.FP = fingerprint(r, blockers, pending, in)
 }
 
-// flatten sorts entries by (precedence, key, text) and caps the list.
-// Empty in → nil out, so omitempty fields disappear from the wire.
+// flatten returns nil for no entries, so omitempty drops the field from the wire.
 func flatten(entries []entry, limit int) []string {
 	if len(entries) == 0 {
 		return nil
@@ -628,9 +624,9 @@ func recap(list []string, limit int) []string {
 	return append(out, fmt.Sprintf("+%d more", hidden))
 }
 
-// fingerprint implements §1.4: a v1-prefixed canonical string over the
-// pre-cap blocker set, pending check names, and the loop-relevant scalars.
-// headRefOid, queue churn, behind counts, and non_blocking are all excluded.
+// fingerprint implements §1.4. A change to what it hashes needs a new version
+// prefix: it wakes every polling loop once. headRefOid, queue churn, behind counts
+// and non_blocking stay out, because none of them changes what an actor has to do.
 func fingerprint(r *Report, blockers, pending []entry, in Input) string {
 	normB := make([]string, 0, len(blockers))
 	for _, e := range blockers {

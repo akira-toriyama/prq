@@ -15,7 +15,7 @@ import (
 // live-verified), then one aliased node(id:) query fetching check detail only
 // for the PRs that need it. All-green boards cost a single request.
 
-// chunkSize caps aliases per phase-2 request (§3.4).
+// chunkSize caps the aliases of one phase-2 request (§3.4).
 const chunkSize = 25
 
 const mineQuery = `
@@ -49,15 +49,12 @@ type mineResp struct {
 	} `json:"search"`
 }
 
-// MineResult is the multi-PR poll outcome.
 type MineResult struct {
 	Inputs    []synth.Input
 	Total     int // issueCount from search; > len(Inputs) means truncation
 	Truncated bool
 }
 
-// Mine fetches the authenticated user's open PRs, optionally scoped to repos
-// ("owner/name" forms), at most limit of them.
 func Mine(ctx context.Context, c gh.Doer, repos []string, limit int) (MineResult, error) {
 	var q strings.Builder
 	q.WriteString("is:pr is:open author:@me archived:false sort:updated-desc")
@@ -143,9 +140,8 @@ func needsDetail(in synth.Input) bool {
 	return in.RollupState != "SUCCESS" || in.MergeState == "BLOCKED"
 }
 
-// resolveDetail runs phase 2: aliased node(id:) queries (chunks of 25) that
-// fetch context nodes with isRequired for the PRs needsDetail selects.
-// Failures degrade the affected PRs instead of failing the poll.
+// resolveDetail is phase 2 (see the top of this file). A failure degrades the
+// PRs of its chunk and leaves the rest of the poll usable.
 func resolveDetail(ctx context.Context, c gh.Doer, inputs []synth.Input, ids []string) {
 	var idx []int
 	for i := range inputs {
