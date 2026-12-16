@@ -33,8 +33,8 @@
           pname = "prq";
           inherit version;
           src = ./.;
-          # go.sum sha256: 7a008ac2d9d0dd5c6611cc46ac3b740094315ebbab1099be04b6af316f34d439
-          vendorHash = "sha256-D7CONmxKdjSLSOKBreeexqhO3/EXl7WDDFiFSd1UvrQ=";
+          # go.sum sha256: 021a17d86a67ac1077f793b5abe2ece671fa7bf32da0fd63608590b7330b0d4e
+          vendorHash = "sha256-Mf+9zvNxRultb+bIXLSTo2dTufICwYlNaFu5J7dImhM=";
           ldflags = [
             "-s" "-w"
             "-X ${v}.Version=${version}"
