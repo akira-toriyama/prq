@@ -280,6 +280,8 @@ func TestRunUsageErrors(t *testing.T) {
 		{"--repos with -R, --mine implied", []string{"--repos", "o/y", "-R", "o/x"}},
 		{"mine with a bad -R", []string{"--mine", "-R", "nodash"}},
 		{"mine with a list in -R", []string{"--mine", "-R", "o/x,o/y"}},
+		{"mine with an empty -R", []string{"--mine", "-R", ""}},
+		{"empty --repos, --mine implied", []string{"--repos", ""}},
 		{"repos entry without a name", []string{"--repos", "o/"}},
 		{"repos entry with a third part", []string{"--repos", "o/x/y"}},
 	}

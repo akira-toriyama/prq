@@ -114,7 +114,9 @@ func run(args []string, stdout, stderr io.Writer, d deps) int {
 	if noRetry {
 		retryBudget = 0
 	}
-	if reposFlag != "" {
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if given["repos"] {
 		mine = true
 	}
 
@@ -127,6 +129,10 @@ func run(args []string, stdout, stderr io.Writer, d deps) int {
 		}
 		if limit < 1 || limit > 100 {
 			return emitUsage(stderr, "--limit must be 1..100")
+		}
+		// An empty value, as an unset shell variable gives, must not mean every repo.
+		if (given["R"] || given["repo"] || given["repos"]) && repoFlag+reposFlag == "" {
+			return emitUsage(stderr, "-R or --repos is empty: name a repository, or drop the flag to cover every one")
 		}
 		repos, err := mineScope(repoFlag, reposFlag)
 		if err != nil {
