@@ -10,6 +10,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,6 +35,7 @@ const (
 	capBlockers     = 8
 	capPending      = 8
 	capNonBlocking  = 5
+	capAnnotations  = 5
 	capMineList     = 3
 	collapseRunning = 3 // >3 required running checks collapse into one line
 	// maxActionRunes enforces §1.3 (action ≤120 chars); a longer action —
@@ -43,6 +46,9 @@ const (
 	// line with its thread hint).
 	maxActionRunes = 120
 	maxLineRunes   = 140
+	// maxMessageRunes bounds an annotation's message, which is another
+	// program's prose and so has no action to protect: it is truncated.
+	maxMessageRunes = 400
 )
 
 type Queue struct {
@@ -59,6 +65,14 @@ type Context struct {
 	Required   bool
 	RunID      int64  // Actions workflow run id for the cifail handoff (0 = none)
 	URL        string // detailsUrl / targetUrl
+	// Annotations is what the check attached to itself (checks only).
+	Annotations []Annotation
+}
+
+type Annotation struct {
+	Level   string // CheckAnnotationLevel: FAILURE | WARNING | NOTICE
+	Path    string // the annotated file, or jobPath
+	Message string
 }
 
 // Input holds no GraphQL types, so the decision tables can be tested on plain
@@ -68,6 +82,7 @@ type Input struct {
 	Number         int
 	PRState        string // OPEN | CLOSED | MERGED
 	IsDraft        bool
+	Head           string // SHA of the head commit; "" when not fetched (--mine)
 	Mergeable      string // MERGEABLE | CONFLICTING | UNKNOWN | ""
 	MergeState     string // MergeStateStatus | ""
 	ReviewDecision string // "" = no review requirement
@@ -92,10 +107,10 @@ type Input struct {
 	ConvResolution    bool
 	UnresolvedThreads int
 	ThreadsKnown      bool
-	Degraded          []string // design §1.1 row 16 vocabulary
+	Degraded          []string // design §1.1 `degraded` vocabulary
 }
 
-// Checks is the check-count gauge (§1.1 row 8, single-PR only).
+// Checks is the check-count gauge (§1.1 `checks`, single-PR only).
 type Checks struct {
 	ReqOK   int `json:"req_ok,omitempty"`
 	ReqFail int `json:"req_fail,omitempty"`
@@ -104,7 +119,7 @@ type Checks struct {
 	OptRun  int `json:"opt_run,omitempty"`
 }
 
-// QueueOut is the wire form of the queue field (§1.1 row 15).
+// QueueOut is the wire form of the queue field (§1.1).
 type QueueOut struct {
 	Position int    `json:"position,omitempty"`
 	State    string `json:"state,omitempty"`
@@ -117,10 +132,12 @@ type Report struct {
 	PR                string    `json:"pr"`
 	State             string    `json:"state"`
 	Draft             bool      `json:"draft,omitempty"`
+	Head              string    `json:"head,omitempty"`
 	FP                string    `json:"fp"`
 	Blockers          []string  `json:"blockers"`
 	Pending           []string  `json:"pending,omitempty"`
 	NonBlocking       []string  `json:"non_blocking,omitempty"`
+	Annotations       []string  `json:"annotations,omitempty"`
 	Checks            *Checks   `json:"checks,omitempty"`
 	UnresolvedThreads int       `json:"unresolved_threads,omitempty"`
 	BehindBy          int       `json:"behind_by,omitempty"`
@@ -154,6 +171,7 @@ const (
 func Synthesize(in Input) Report {
 	r := Report{
 		PR:       fmt.Sprintf("%s#%d", in.Repo, in.Number),
+		Head:     in.Head,
 		Blockers: []string{},
 		Review:   in.ReviewDecision,
 		Degraded: sortedCopy(in.Degraded),
@@ -248,13 +266,16 @@ func Synthesize(in Input) Report {
 }
 
 // Summarize projects Synthesize onto the compact --mine row (§1.2): same
-// schema minus non_blocking, checks, and queue ETA; tighter list caps. The
-// fp computation is identical to single-PR mode (hashed pre-cap) — though
-// the two modes can still hash different values when they saw different
-// facts (the coarse pass has no compare, so its degraded set differs).
+// schema minus head, non_blocking, annotations, checks, and queue ETA; tighter
+// list caps. The fp computation is identical to single-PR mode (hashed
+// pre-cap) — though the two modes can still hash different values when they
+// saw different facts (the coarse pass has no compare, so its degraded set
+// differs).
 func Summarize(in Input) Report {
 	r := Synthesize(in)
+	r.Head = ""
 	r.NonBlocking = nil
+	r.Annotations = nil
 	r.Checks = nil
 	if r.Queue != nil {
 		q := *r.Queue
@@ -369,6 +390,7 @@ func analyzeContexts(r *Report, in Input) (blockers, pending []entry, counts Che
 	}
 
 	var optFailLines []string
+	var reqFailed, optFailed []Context
 	optPendingCount := 0
 
 	// Dedup by (kind, name), keeping the WORST occurrence: the rollup can
@@ -416,6 +438,7 @@ func analyzeContexts(r *Report, in Input) (blockers, pending []entry, counts Che
 			}
 		case required && failing:
 			counts.ReqFail++
+			reqFailed = append(reqFailed, c)
 			blockers = append(blockers, entry{prec: precCheck, key: c.Name,
 				text: failedLine(in, c, suffix)})
 		case required && waiting:
@@ -425,6 +448,7 @@ func analyzeContexts(r *Report, in Input) (blockers, pending []entry, counts Che
 				running: c.Kind == "check"})
 		case failing:
 			counts.OptFail++
+			optFailed = append(optFailed, c)
 			optFailLines = append(optFailLines, failedLine(in, c, " (optional)"))
 		default:
 			counts.OptRun++
@@ -442,7 +466,33 @@ func analyzeContexts(r *Report, in Input) (blockers, pending []entry, counts Che
 	if optPendingCount > 0 {
 		r.NonBlocking = append(r.NonBlocking, fmt.Sprintf("%d optional checks pending", optPendingCount))
 	}
+	r.Annotations = append(annotationLines(reqFailed), annotationLines(optFailed)...)
 	return blockers, pending, counts
+}
+
+// jobPath is the path GitHub gives an annotation that names no file: what a job
+// says about itself, against a finding on a line of the diff.
+const jobPath = ".github"
+
+// runnerExitNote is the annotation the runner puts on every failed step. It
+// repeats the red mark and gives no reason.
+var runnerExitNote = regexp.MustCompile(`^Process completed with exit code -?\d+\.$`)
+
+// annotationLines renders what the failing checks said about themselves (§1.3).
+// Findings on files stay out: they can be many, and cifail prints them.
+func annotationLines(failed []Context) []string {
+	slices.SortStableFunc(failed, func(a, b Context) int { return strings.Compare(a.Name, b.Name) })
+	var lines []string
+	for _, c := range failed {
+		for _, a := range c.Annotations {
+			msg := strings.Join(strings.Fields(a.Message), " ")
+			if a.Level != "FAILURE" || a.Path != jobPath || msg == "" || runnerExitNote.MatchString(msg) {
+				continue
+			}
+			lines = append(lines, fmt.Sprintf("check: '%s' says: %s", c.Name, truncate(msg, maxMessageRunes)))
+		}
+	}
+	return lines
 }
 
 // classify buckets one rollup context: exactly one of failing/waiting, or
@@ -551,9 +601,10 @@ func finish(r *Report, in Input, blockers, pending []entry) {
 		r.NonBlocking[i] = capLine(s)
 	}
 	r.NonBlocking = recap(r.NonBlocking, capNonBlocking)
+	r.Annotations = recap(r.Annotations, capAnnotations)
 
 	if r.MergeState = in.MergeState; r.MergeState == r.State {
-		r.MergeState = "" // shown only when the verdict diverges (§1.1 row 14)
+		r.MergeState = "" // shown only when the verdict diverges (§1.1)
 	}
 	if !in.ThreadsKnown {
 		r.Degraded = appendToken(r.Degraded, "threads")
@@ -600,8 +651,16 @@ func capLine(s string) string {
 	if head, _, ok := strings.Cut(s, " -> "); ok && len([]rune(head)) <= maxLineRunes {
 		return head
 	}
+	return truncate(s, maxLineRunes)
+}
+
+// truncate cuts s to limit runes, the last of which is then an ellipsis.
+func truncate(s string, limit int) string {
 	r := []rune(s)
-	return string(r[:maxLineRunes-1]) + "…"
+	if len(r) <= limit {
+		return s
+	}
+	return string(r[:limit-1]) + "…"
 }
 
 // recap caps a list to limit entries, folding the tail (including a previous
@@ -625,8 +684,9 @@ func recap(list []string, limit int) []string {
 }
 
 // fingerprint implements §1.4. A change to what it hashes needs a new version
-// prefix: it wakes every polling loop once. headRefOid, queue churn, behind counts
-// and non_blocking stay out, because none of them changes what an actor has to do.
+// prefix: it wakes every polling loop once. head, queue churn, behind counts,
+// non_blocking and annotations stay out, because none of them changes what an actor
+// has to do.
 func fingerprint(r *Report, blockers, pending []entry, in Input) string {
 	normB := make([]string, 0, len(blockers))
 	for _, e := range blockers {

@@ -116,11 +116,13 @@ func TestPartial(t *testing.T) {
 }
 
 func TestPartialSilentEnrichmentLoss(t *testing.T) {
-	// compare/reviewRequests are pure enrichment: their loss degrades the
-	// call (usable partial data) but emits no vocabulary token.
+	// compare/reviewRequests/annotations are pure enrichment: their loss
+	// degrades the call (usable partial data) but emits no vocabulary token.
+	// The last path runs through two subtrees that have one.
 	err := &api.GraphQLError{Errors: []api.GraphQLErrorItem{
 		{Type: "SOME_ERROR", Path: []interface{}{"repository", "pullRequest", "baseRef", "compare"}},
 		{Type: "FORBIDDEN", Path: []interface{}{"repository", "pullRequest", "reviewRequests"}},
+		{Type: "FORBIDDEN", Path: []interface{}{"repository", "pullRequest", "statusCheckRollup", "contexts", "nodes", float64(3), "annotations"}},
 	}}
 	ok, tokens := Partial(err)
 	if !ok || len(tokens) != 0 {

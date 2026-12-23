@@ -11,8 +11,9 @@ synthesized verdict: compact, deterministic JSON with pasteable next actions.
 
 ```console
 $ prq 13781 -R cli/cli
-{"pr":"cli/cli#13781","state":"BLOCKED","draft":true,"fp":"0a6cea420a21cbcd","blockers":[
- "review: REVIEW_REQUIRED","conflict: merge conflicts with trunk"],"behind_by":1129,
+{"pr":"cli/cli#13781","state":"BLOCKED","draft":true,
+ "head":"2071526f740ff790c11f84d97e6fcad9e6db3451","fp":"0a6cea420a21cbcd","blockers":[
+ "review: REVIEW_REQUIRED","conflict: merge conflicts with trunk"],"behind_by":1183,
  "ci":"NONE","review":"REVIEW_REQUIRED","mergeable":"CONFLICTING","merge_state":"DIRTY"}
 $ echo $?
 1
@@ -23,7 +24,8 @@ and what stands in the way: before a merge, and in a loop that waits for one.
 prq never merges, re-runs, or mutates anything, so the action stays with the
 command a blocker prints: `gh pr update-branch`, or
 [cifail](https://github.com/akira-toriyama/cifail) for the log of a failing
-check. Reading and answering review threads belongs to
+check. For a red check, read `annotations` before that log: they hold the reason,
+where the job itself gave one. Reading and answering review threads belongs to
 [gh pr-review](https://github.com/agynio/gh-pr-review); prq reports only their
 unresolved count.
 
@@ -64,9 +66,9 @@ prq --mine --repos a/x,b/y --limit 30
 ## Claude Code / agent integration
 
 **The contract is `prq -h`**, printed by the binary rather than kept here: the
-targets and flags, the fields to branch on (`state`, `blockers`, `pending`,
-`draft`, `fp`, `degraded`), the exit codes, and what goes to stdout and to
-stderr.
+targets and flags, the fields to branch on (`state`, `blockers`, `annotations`,
+`pending`, `draft`, `head`, `fp`, `degraded`), the exit codes, and what goes to
+stdout and to stderr.
 
 **Compatibility.** These change only with a new major version: the flags, the exit
 codes, the JSON fields with their meaning, the values of `state`, and the form of a
@@ -75,9 +77,16 @@ change in any version, so a loop that compares it can wake once after an upgrade
 
 What `-h` has no room for:
 
+- **`annotations`** — the errors that a job reports without naming a file, as
+  `echo "::error::<reason>"` does. A check that waits for something other than a
+  fix can say so there, and the reader needs no log:
+  `check: 'review-gate / gate' says: 89 lines changed since the review at d8d1ca0,
+  over the threshold 10 — an agent other than their author reviews them, …`.
+  Errors on a line of a file stay in the log that `cifail` prints.
 - **`fp`** — queue-position drift, base-branch advancement, optional-check
-  churn, and no-op pushes don't change it, so a loop that compares it wakes
-  only when the actionable state moved.
+  churn, annotation text, and no-op pushes don't change it, so a loop that
+  compares it wakes only when the actionable state moved. A push does change
+  `head`.
 - **`mergeable: UNKNOWN` retry built in** — slim probes (0.5/1/2/4 s ladder,
   `--retry-budget`) instead of wasted agent turns.
 - **`draft`** — the draft mark is the author's own to lift, which is why it is

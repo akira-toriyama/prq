@@ -42,16 +42,22 @@ flags:
 
 output: one JSON object on one line of stdout; an error is one JSON object on
 stderr. The fields to branch on:
-  state      CLEAN, UNSTABLE, PENDING, BLOCKED, QUEUED, MERGED, CLOSED or UNKNOWN
-  blockers   what an actor must do, each with its command where one exists;
-             always present, [] when there is none
-  pending    what resolves on its own: wait, then run prq again
-  draft      true on a draft. A field, never a blocker: state says what stands
-             before the merge once "gh pr ready" has run
-  fp         a fingerprint of the actionable state: a polling loop compares
-             two runs for equality
-  degraded   the signals prq could not read; with any listed, an open pull
-             request that is not BLOCKED exits 3
+  state        CLEAN, UNSTABLE, PENDING, BLOCKED, QUEUED, MERGED, CLOSED or
+               UNKNOWN
+  blockers     what an actor must do, each with its command where one exists;
+               always present, [] when there is none
+  annotations  why a check is red, in the words of its own job, where the job
+               gave a reason. Read them before the log: they can name a next
+               step that is not a fix, such as a review by someone else
+  pending      what resolves on its own: wait, then run prq again
+  draft        true on a draft. A field, never a blocker: state says what stands
+               before the merge once "gh pr ready" has run
+  head         the commit that the checks and the annotations are about
+  fp           a fingerprint of the actionable state: a polling loop compares
+               two runs for equality
+  degraded     the signals prq could not read; with any listed, an open pull
+               request that is not BLOCKED exits 3
+--mine leaves out head and annotations: run prq on the one pull request.
 The other fields and the blocker grammar:
   https://github.com/akira-toriyama/prq/blob/main/docs/design.md
 

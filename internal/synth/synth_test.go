@@ -474,6 +474,121 @@ func TestFieldPresence(t *testing.T) {
 	})
 }
 
+const headSHA = "0123456789abcdef0123456789abcdef01234567"
+
+func gate(messages ...string) Context {
+	c := reqFail("review-gate / gate", 42)
+	for _, m := range messages {
+		c.Annotations = append(c.Annotations, jobError(m))
+	}
+	return c
+}
+
+func jobError(message string) Annotation {
+	return Annotation{Level: "FAILURE", Path: ".github", Message: message}
+}
+
+func blockedBy(contexts ...Context) Input {
+	i := open()
+	i.MergeState = "BLOCKED"
+	i.Head = headSHA
+	i.Contexts = contexts
+	return i
+}
+
+func TestRedReviewGateSaysWhatToDo(t *testing.T) {
+	const addLabel = "gh pr edit 237 --repo o/r --add-label reviewed"
+	// The first four are the `reason=` texts of .github's scripts/review-gate.sh.
+	// The last one stands for a gate that asks for an approval and not for a label.
+	cases := map[string]string{
+		"review-needed":        `312 changed lines exceed the threshold 10 and the label "reviewed" is absent — an agent other than the author reviews the diff, then runs: ` + addLabel,
+		"no-record":            `the label "reviewed" is present, and no record says which commit was reviewed — the reviewer adds the label again: ` + addLabel,
+		"reviewed-commit-gone": `the reviewed commit d8d1ca0 is not in the branch's history any more, so the lines changed since cannot be measured — review again, then run: ` + addLabel,
+		"re-review":            `89 lines changed since the review at d8d1ca0, over the threshold 10 — an agent other than their author reviews them, then runs: ` + addLabel,
+		"approval":             `312 changed lines exceed the threshold 10 and no approval covers them — an agent other than the author reviews the diff, then runs: review-mark 237`,
+	}
+	for verdict, reason := range cases {
+		t.Run(verdict, func(t *testing.T) {
+			r := Synthesize(blockedBy(gate("Process completed with exit code 1.", reason)))
+			if want := []string{"check: 'review-gate / gate' says: " + reason}; !reflect.DeepEqual(r.Annotations, want) {
+				t.Errorf("annotations = %q, want %q", r.Annotations, want)
+			}
+			if r.Head != headSHA {
+				t.Errorf("head = %q, want %q", r.Head, headSHA)
+			}
+			if want := []string{"check: 'review-gate / gate' FAILING -> cifail --run 42 -R o/r"}; !reflect.DeepEqual(r.Blockers, want) {
+				t.Errorf("blockers = %q, want %q", r.Blockers, want)
+			}
+		})
+	}
+}
+
+func TestAnnotations(t *testing.T) {
+	optional := func(name string, messages ...string) Context {
+		c := gate(messages...)
+		c.Name, c.Required = name, false
+		return c
+	}
+	required := func(name string, messages ...string) Context {
+		c := gate(messages...)
+		c.Name = name
+		return c
+	}
+	with := func(a Annotation) Context {
+		c := gate()
+		c.Annotations = []Annotation{a}
+		return c
+	}
+	green := gate("left over")
+	green.Conclusion = "SUCCESS"
+	running := gate("left over")
+	running.Status, running.Conclusion = "IN_PROGRESS", ""
+
+	cases := []struct {
+		name     string
+		contexts []Context
+		want     []string
+	}{
+		{"an optional red check speaks too", []Context{optional("lint", "ruff failed (exit 1)")},
+			[]string{"check: 'lint' says: ruff failed (exit 1)"}},
+		{"required checks first, then by name", []Context{optional("a", "1"), required("z", "2"), optional("B", "3"), required("c", "4", "5")},
+			[]string{"check: 'c' says: 4", "check: 'c' says: 5", "check: 'z' says: 2", "check: 'B' says: 3", "check: 'a' says: 1"}},
+		{"a finding on a file is left to cifail", []Context{with(Annotation{Level: "FAILURE", Path: "docs/design.md", Message: "m"})}, nil},
+		{"a finding on a file under .github too", []Context{with(Annotation{Level: "FAILURE", Path: ".github/workflows/ci.yml", Message: "m"})}, nil},
+		{"the runner's exit-code line gives no reason", []Context{gate("Process completed with exit code 127.", "Process completed with exit code -1.")}, nil},
+		{"a message that only quotes the exit-code line stays", []Context{gate("make: Process completed with exit code 2.")},
+			[]string{"check: 'review-gate / gate' says: make: Process completed with exit code 2."}},
+		{"a warning is not why the check is red", []Context{with(Annotation{Level: "WARNING", Path: ".github", Message: "m"})}, nil},
+		{"a green check", []Context{green}, nil},
+		{"a running check", []Context{running}, nil},
+		{"an empty message", []Context{gate(" \n")}, nil},
+		{"line breaks and runs of spaces fold into one space", []Context{gate("a\r\n\n  b\tc -> d")},
+			[]string{"check: 'review-gate / gate' says: a b c -> d"}},
+		{"400 characters are whole", []Context{gate(strings.Repeat("字", 400))},
+			[]string{"check: 'review-gate / gate' says: " + strings.Repeat("字", 400)}},
+		{"401 are cut to 400, ellipsis included", []Context{gate(strings.Repeat("字", 401))},
+			[]string{"check: 'review-gate / gate' says: " + strings.Repeat("字", 399) + "…"}},
+		{"five are shown, and the rest counted", []Context{gate("1", "2", "3", "4"), optional("lint", "5", "6", "7")},
+			[]string{"check: 'review-gate / gate' says: 1", "check: 'review-gate / gate' says: 2",
+				"check: 'review-gate / gate' says: 3", "check: 'review-gate / gate' says: 4",
+				"check: 'lint' says: 5", "+2 more"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Synthesize(blockedBy(tc.contexts...)).Annotations; !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("annotations = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSummarizeDropsHeadAndAnnotations(t *testing.T) {
+	s := Summarize(blockedBy(gate("reason")))
+	if s.Head != "" || s.Annotations != nil {
+		t.Errorf("head = %q, annotations = %q, want neither in a --mine row", s.Head, s.Annotations)
+	}
+}
+
 func TestCaps(t *testing.T) {
 	i := open()
 	i.MergeState = "BLOCKED"
@@ -521,8 +636,12 @@ func TestFingerprint(t *testing.T) {
 		same(t, func(*Input) {}, "identical input")
 	})
 	t.Run("push with identical verdict does not wake the loop", func(t *testing.T) {
-		// headRefOid is not part of Input-to-fp at all; nothing to vary — the
-		// canonical string simply never includes it (D7). Covered by design.
+		same(t, func(i *Input) { i.Head = headSHA }, "only the head commit moved")
+	})
+	t.Run("a check's annotations do not wake the loop", func(t *testing.T) {
+		if Synthesize(blockedBy(gate("89 lines"))).FP != Synthesize(blockedBy(gate("90 lines"))).FP {
+			t.Error("fp changed when only the annotation moved")
+		}
 	})
 	t.Run("optional check churn does not wake the loop", func(t *testing.T) {
 		same(t, func(i *Input) {

@@ -88,7 +88,7 @@ func TestRunSingleGolden(t *testing.T) {
 		t.Errorf("fp = %q, want 16 hex chars", doc.FP)
 	}
 	// The field order is part of the contract (§1.1).
-	if !strings.HasPrefix(got, `{"pr":"cli/cli#13781","state":"BLOCKED","draft":true,"fp":"`) || !strings.HasSuffix(got, "}\n") {
+	if !strings.HasPrefix(got, `{"pr":"cli/cli#13781","state":"BLOCKED","draft":true,"head":"ea979d1","fp":"`) || !strings.HasSuffix(got, "}\n") {
 		t.Errorf("wire shape drifted: %s", got)
 	}
 	if stderr.Len() != 0 {
@@ -96,6 +96,45 @@ func TestRunSingleGolden(t *testing.T) {
 	}
 	if len(got) > 1024 {
 		t.Errorf("output %d bytes, budget 1024", len(got))
+	}
+}
+
+// The whole line, because the field order is part of the contract (§1.1).
+func TestRunRedGateGolden(t *testing.T) {
+	body := `{"repository":{"pullRequest":{
+		"id":"PR_x","number":237,"state":"OPEN","isDraft":true,
+		"headRefOid":"0123456789abcdef0123456789abcdef01234567",
+		"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","baseRefName":"main",
+		"reviewThreads":{"totalCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]},
+		"statusCheckRollup":{"state":"FAILURE","contexts":{
+			"totalCount":2,"pageInfo":{"hasNextPage":false},
+			"nodes":[
+				{"__typename":"CheckRun","name":"review-gate / gate","status":"COMPLETED","conclusion":"FAILURE",
+				 "isRequired":true,"checkSuite":{"workflowRun":{"databaseId":42}},
+				 "annotations":{"nodes":[
+					{"annotationLevel":"FAILURE","path":".github","message":"Process completed with exit code 1."},
+					{"annotationLevel":"FAILURE","path":".github","message":"the label \"reviewed\" is absent — then runs: gh pr edit 237"}]}},
+				{"__typename":"CheckRun","name":"bench","status":"COMPLETED","conclusion":"FAILURE",
+				 "isRequired":false,"checkSuite":{"workflowRun":{"databaseId":43}},"annotations":{"nodes":[]}}]}}}}}`
+	var stdout, stderr bytes.Buffer
+	d := testDeps(t, &fakeDoer{t: t, responses: []fakeResp{{body: body}}})
+
+	if code := run([]string{"237", "-R", "o/r"}, &stdout, &stderr, d); code != 1 {
+		t.Fatalf("exit = %d, want 1 (blocked); stderr: %s", code, stderr.String())
+	}
+	var doc struct {
+		FP string `json:"fp"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"pr":"o/r#237","state":"BLOCKED","draft":true,"head":"0123456789abcdef0123456789abcdef01234567","fp":"` + doc.FP + `",` +
+		`"blockers":["check: 'review-gate / gate' FAILING -> cifail --run 42 -R o/r"],` +
+		`"non_blocking":["check: 'bench' FAILING (optional) -> cifail --run 43 -R o/r"],` +
+		`"annotations":["check: 'review-gate / gate' says: the label \"reviewed\" is absent — then runs: gh pr edit 237"],` +
+		`"checks":{"req_fail":1,"opt_fail":1},"ci":"FAILURE"}` + "\n"
+	if got := stdout.String(); got != want {
+		t.Errorf("stdout =\n%swant\n%s", got, want)
 	}
 }
 
