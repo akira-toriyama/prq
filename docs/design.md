@@ -16,7 +16,7 @@ Where proposals A (api-correctness), B (agent-ux), C (robustness) conflicted:
 | D4 | multi-PR output | **NDJSON**, one object per line (B) | per-line `fp` diff with `grep -F`/`cmp`, no reflow, partial consumption; A/C's wrapper object adds bytes for no agent value |
 | D5 | terminal-state gate | consult `pr.state` before everything; never retry UNKNOWN on non-OPEN (C) | C live-verified: merged PRs report `mergeable:UNKNOWN` forever; closed PRs report stale `mergeStateStatus:BLOCKED` |
 | D6 | UNKNOWN retry | slim GraphQL probes only, no REST trigger; ladder 0.5/1/2/4 s, budget 8 s (C) | A's own test showed the REST trigger did not resolve a stuck PR in 60 s; querying is itself a trigger; drop the extra dependency on REST |
-| D7 | fingerprint | 16-hex sha256 of normalized canonical string, **excluding** `headRefOid` (B, backed by A) | a push that yields an identical verdict (still all-pending) should not wake a babysit loop — the action is unchanged; run-id changes are included and do wake it |
+| D7 | fingerprint | 16-hex sha256 of normalized canonical string, **excluding** `headRefOid` (B, backed by A) | a push that yields an identical verdict (still all-pending) should not wake a babysit loop — the action is unchanged; run-id changes are included and do wake it. The commit is in the output as `head`, outside the hash |
 | D8 | blocker grammar | `topic: detail [ -> action]` — ` -> ` only when a pasteable command/URL exists (merge of B+C) | B's mandatory `->` forces invented non-actions ("await review"); C's optional action keeps every emitted `->` executable |
 | D9 | HAS_HOOKS | state CLEAN, exit 0, non_blocking note (B+C majority) | GitHub semantics: mergeable now, hooks run at merge time; A's exit 2 would spin loops on GHES-style repos forever |
 | D10 | threads blocking | blocker only when BPR visible ∧ `requiresConversationResolution` ∧ unresolved>0; otherwise count-only, mentioned inside the residual-BLOCKED blocker (B+C, A's residual mention) | the setting is unreadable for non-admins; never fabricate a blocker, but surface the count where it is the likeliest cause |
@@ -39,7 +39,7 @@ Where proposals A (api-correctness), B (agent-ux), C (robustness) conflicted:
 One JSON object, one line, `\n`-terminated, UTF-8, no ANSI, stdout only. Field order is normative (Go struct order, `json.Encoder` with `SetEscapeHTML(false)`). Two runs against identical facts are byte-identical.
 
 ```json
-{"pr":"cli/cli#13781","state":"BLOCKED","draft":true,"fp":"9f3a1c2b7e4d5a60","blockers":["review: REVIEW_REQUIRED (codeowners)","check: 'lint' FAILING -> cifail --run 987654 -R cli/cli","behind: 3 commits behind trunk -> gh pr update-branch 13781 -R cli/cli"],"pending":["check: 'build' RUNNING"],"non_blocking":["check: 'benchmark' FAILING (optional) -> cifail --run 987700 -R cli/cli"],"checks":{"req_ok":2,"req_fail":1,"req_run":1,"opt_fail":1},"unresolved_threads":2,"behind_by":3,"ci":"FAILURE","review":"REVIEW_REQUIRED","mergeable":"MERGEABLE","merge_state":"BLOCKED","queue":{"position":3,"state":"AWAITING_CHECKS","eta_s":840},"degraded":["threads"],"final":true,"fp_note":"none of these last two appear together; sample shows shape only"}
+{"pr":"cli/cli#13781","state":"BLOCKED","draft":true,"head":"0123456789abcdef0123456789abcdef01234567","fp":"9f3a1c2b7e4d5a60","blockers":["review: REVIEW_REQUIRED (codeowners)","check: 'lint' FAILING -> cifail --run 987654 -R cli/cli","behind: 3 commits behind trunk -> gh pr update-branch 13781 -R cli/cli"],"pending":["check: 'build' RUNNING"],"non_blocking":["check: 'benchmark' FAILING (optional) -> cifail --run 987700 -R cli/cli"],"annotations":["check: 'lint' says: ruff failed (exit 1)"],"checks":{"req_ok":2,"req_fail":1,"req_run":1,"opt_fail":1},"unresolved_threads":2,"behind_by":3,"ci":"FAILURE","review":"REVIEW_REQUIRED","mergeable":"MERGEABLE","merge_state":"BLOCKED","queue":{"position":3,"state":"AWAITING_CHECKS","eta_s":840},"degraded":["threads"],"final":true,"fp_note":"none of these last two appear together; sample shows shape only"}
 ```
 
 (`fp_note` is illustrative commentary, not a real field.)
@@ -49,28 +49,30 @@ One JSON object, one line, `\n`-terminated, UTF-8, no ANSI, stdout only. Field o
 | 1 | `pr` | string `owner/repo#N` | always | canonical key; URL is derivable — no `url` field |
 | 2 | `state` | enum | always | prq verdict: `CLEAN` \| `UNSTABLE` \| `PENDING` \| `BLOCKED` \| `QUEUED` \| `MERGED` \| `CLOSED` \| `UNKNOWN` (§2.1) |
 | 3 | `draft` | bool | omit unless true | the PR is open and marked as draft. A field, never a blocker (§2.2): `state` says what stands before the merge once the author runs `gh pr ready` |
-| 4 | `fp` | 16 lowercase hex | always | fingerprint (§1.4) |
-| 5 | `blockers` | []string | **always, even `[]`** | needs action; grammar §1.3; cap 8, then `"+N more"` |
-| 6 | `pending` | []string | omit if empty | blocks merge but resolves on its own (required checks running, mergeable computing); cap 8 + `"+N more"` |
-| 7 | `non_blocking` | []string | omit if empty | advisory, excluded from fp: optional failing checks (with cifail handoff), `"<k> optional checks pending"` aggregate, hooks note, truncation notices; cap 5 |
-| 8 | `checks` | object | omit if no checks | ints `req_ok,req_fail,req_run,opt_fail,opt_run`, each omitted when 0; sourced from the walked contexts only (≤400; the count aggregates originally planned were not implemented — deviation #5) |
-| 9 | `unresolved_threads` | int | omit when 0 **and** not degraded | client-side count of `isResolved==false` |
-| 10 | `behind_by` | int | omit when 0 or unobtainable | from `baseRef.compare` (D2) |
-| 11 | `ci` | string | omit when no rollup and state not BLOCKED | raw `statusCheckRollup.state` verbatim; literal `"NONE"` when rollup is null (verified null happens: cli/cli#13781) |
-| 12 | `review` | enum | omit when null | raw `reviewDecision`: `APPROVED\|CHANGES_REQUESTED\|REVIEW_REQUIRED`; null = no review requirement (verified null happens) |
-| 13 | `mergeable` | enum | **omit when `MERGEABLE`** | `CONFLICTING` \| `UNKNOWN` only; absence == MERGEABLE |
-| 14 | `merge_state` | enum | omit when equal to `state` | raw `mergeStateStatus`, for transparency when the verdict diverges (e.g. state `CLEAN`, merge_state `HAS_HOOKS`) |
-| 15 | `queue` | object | omit unless relevant | `{"position":N,"state":"<MergeQueueEntryState>","eta_s":N}` (`eta_s` omitted when API null); special form `{"required":true}` when ready-to-enqueue (§2.3 BLOCKED row) |
-| 16 | `degraded` | []string | omit if empty | unavailable signals: `"threads"`, `"required"`, `"merge_state"`, `"checks_truncated"`, `"threads_truncated"`, `"behind"`, `"ghes"` |
-| 17 | `final` | bool | omit unless true | only on MERGED/CLOSED: stop polling regardless of exit code |
+| 4 | `head` | 40-hex SHA | always | `headRefOid`: the commit that the checks and `annotations` are about. Not in the fp (D7) |
+| 5 | `fp` | 16 lowercase hex | always | fingerprint (§1.4) |
+| 6 | `blockers` | []string | **always, even `[]`** | needs action; grammar §1.3; cap 8, then `"+N more"` |
+| 7 | `pending` | []string | omit if empty | blocks merge but resolves on its own (required checks running, mergeable computing); cap 8 + `"+N more"` |
+| 8 | `non_blocking` | []string | omit if empty | advisory, excluded from fp: optional failing checks (with cifail handoff), `"<k> optional checks pending"` aggregate, hooks note, truncation notices; cap 5 |
+| 9 | `annotations` | []string | omit if empty | what the failing checks of `blockers` and `non_blocking` say about themselves: read them first when a check is red. Excluded from fp; grammar and selection §1.3; cap 5, then `"+N more"` |
+| 10 | `checks` | object | omit if no checks | ints `req_ok,req_fail,req_run,opt_fail,opt_run`, each omitted when 0; sourced from the walked contexts only (≤400; the count aggregates originally planned were not implemented — deviation #5) |
+| 11 | `unresolved_threads` | int | omit when 0 **and** not degraded | client-side count of `isResolved==false` |
+| 12 | `behind_by` | int | omit when 0 or unobtainable | from `baseRef.compare` (D2) |
+| 13 | `ci` | string | omit when no rollup and state not BLOCKED | raw `statusCheckRollup.state` verbatim; literal `"NONE"` when rollup is null (verified null happens: cli/cli#13781) |
+| 14 | `review` | enum | omit when null | raw `reviewDecision`: `APPROVED\|CHANGES_REQUESTED\|REVIEW_REQUIRED`; null = no review requirement (verified null happens) |
+| 15 | `mergeable` | enum | **omit when `MERGEABLE`** | `CONFLICTING` \| `UNKNOWN` only; absence == MERGEABLE |
+| 16 | `merge_state` | enum | omit when equal to `state` | raw `mergeStateStatus`, for transparency when the verdict diverges (e.g. state `CLEAN`, merge_state `HAS_HOOKS`) |
+| 17 | `queue` | object | omit unless relevant | `{"position":N,"state":"<MergeQueueEntryState>","eta_s":N}` (`eta_s` omitted when API null); special form `{"required":true}` when ready-to-enqueue (§2.3 BLOCKED row) |
+| 18 | `degraded` | []string | omit if empty | unavailable signals: `"threads"`, `"required"`, `"merge_state"`, `"checks_truncated"`, `"threads_truncated"`, `"behind"`, `"ghes"` |
+| 19 | `final` | bool | omit unless true | only on MERGED/CLOSED: stop polling regardless of exit code |
 
-Omission contract: **absence of an omit-when-empty field means its zero value, unless the corresponding signal is listed in `degraded`.**
+Omission contract: **absence of an omit-when-empty field means its zero value, unless the corresponding signal is listed in `degraded`.** `annotations` is the exception: it is also absent when they could not be read (§2.4).
 
 Never emitted: `url`, `title`, timestamps, actor names (bytes + determinism).
 
 ### 1.2 Multi-PR mode (`--mine`) — NDJSON
 
-One object per line, sorted by `pr` (repo asc, number asc). Same schema minus `non_blocking`, `checks`, `queue.eta_s` (act on a specific PR via a single-PR call). Per-PR failures are error lines; they do not fail the invocation:
+One object per line, sorted by `pr` (repo asc, number asc). Same schema minus `head`, `non_blocking`, `annotations`, `checks`, `queue.eta_s` (act on a specific PR via a single-PR call). Per-PR failures are error lines; they do not fail the invocation:
 
 ```
 {"pr":"a/x#12","state":"PENDING","fp":"1a2b3c4d5e6f7a8b","blockers":[],"pending":["check: 'build' RUNNING"]}
@@ -117,6 +119,12 @@ pending[] vocabulary: `check: '<name>' RUNNING`, `check: '<name>' PENDING`, `che
 
 non_blocking[] vocabulary: `check: '<name>' FAILING (optional) -> …`, `<k> optional checks pending`, `hooks: pre-receive hooks run on merge`, `queue: ready to enqueue (merge queue enabled)`, and the generic overflow fold `+<n> more` (one cap over the whole list — since non_blocking mixes check lines with the hooks/queue/pending entries, the fold is not check-specific).
 
+annotations[] vocabulary: `check: '<name>' says: <message>`, and the fold `+<n> more`. The message is the check's own prose, so an agent reads it whole and does not split it on ` -> `. prq folds each run of whitespace into one space and cuts the message at 400 characters.
+
+- **Selection**: an annotation of a failing check with `annotationLevel` `FAILURE` and `path` `.github`, the path GitHub gives an annotation that names no file. `Process completed with exit code <N>.` is left out: the runner puts it on every failed step. An annotation on a file (vale, golangci-lint) is left out too, because there can be many and `cifail` prints them.
+- **Order**: required checks, then optional ones, each by check name.
+- **The command in a message stays out of the blocker line.** What follows ` -> ` there is for the reader to run. A gate that waits for a review names a command that only the reviewer may run, and the message says who that is.
+
 ### 1.4 Fingerprint (`fp`)
 
 `fp = hex(sha256(canonical))[0:16]` where
@@ -135,11 +143,11 @@ canonical = "v2|" + pr
 
 Normalization (`norm`, hashing only, not display): `behind: <N> commits…` → `behind`; pending entries reduce to check name only; the `queue` object is excluded entirely (position/ETA churn is noise; queue entry/exit changes `state`, which is hashed; UNMERGEABLE surfaces as a hashed blocker). Blockers otherwise hashed **verbatim, including cifail run ids** — a re-run of a failing check yields a new fp and wakes the loop to inspect the new failure instance.
 
-Invariant under: field order, pagination order (checks sorted before synthesis), base-branch advancement, queue position/ETA drift, optional-check churn, pushes that don't change the verdict (`headRefOid` excluded — D7), timestamps (never fetched). Changes on: blocker-set change, required-check re-run, state transition, the draft mark, review decision, unresolved-thread count, degradation set. `v2|` prefix: a grammar change bumps it and wakes every loop exactly once (`v1|` hashed the draft mark as a blocker). Contract: compare for equality only, never decode.
+Invariant under: field order, pagination order (checks sorted before synthesis), base-branch advancement, queue position/ETA drift, optional-check churn, pushes that don't change the verdict (`headRefOid` excluded — D7), `annotations`, timestamps (never fetched). Changes on: blocker-set change, required-check re-run, state transition, the draft mark, review decision, unresolved-thread count, degradation set. `v2|` prefix: a grammar change bumps it and wakes every loop exactly once (`v1|` hashed the draft mark as a blocker). Contract: compare for equality only, never decode.
 
 ### 1.5 Byte budget (measured by designers; enforced by caps + tests)
 
-Single clean ≈ 90 B; typical blocked (4 blockers + scalars) ≈ 470 B; hard ceiling ≈ 1.1 KB (caps: blockers ≤8, pending ≤8, non_blocking ≤5, strings ≤120 chars). `--mine` line 130–210 B. Golden test asserts busy-PR fixture ≤ 1024 B and multi-line ≤ 256 B.
+Single clean ≈ 130 B; typical blocked (4 blockers + scalars) ≈ 520 B; hard ceiling ≈ 1.2 KB (caps: blockers ≤8, pending ≤8, non_blocking ≤5, strings ≤120 chars), plus the annotations (≤5, each message ≤400 chars). `--mine` line 130–210 B. Golden test asserts busy-PR fixture ≤ 1024 B and multi-line ≤ 256 B.
 
 ---
 
@@ -208,6 +216,7 @@ go-gh populates the response struct **before** returning `*GraphQLError` (source
 - `reviewThreads` errored → omit `unresolved_threads`, `degraded:["threads"]`, threads blocker disabled.
 - `isRequired` errored on all contexts → `degraded:["required"]`; **conservative fallback**: every failing check becomes a blocker (detail suffixed `(required?)`), every pending check → pending[]. Over-block rather than false-CLEAN.
 - `mergeStateStatus`/`mergeable` null → `degraded:["merge_state"]`, synthesize from components only.
+- `annotations` errored, on any page of contexts → left out, and no token: a token would turn a mergeable PR into exit 3 for the loss of an explanation.
 - Pagination caps hit → `degraded:["checks_truncated"|"threads_truncated"]` + non_blocking notice; `ci`/`checks` stay exact via aggregates and `totalCount`; `unresolved_threads` becomes a lower bound.
 - BPR null (the normal non-admin case — verified) is **not** degradation; enrichment rows simply don't fire.
 
@@ -225,7 +234,7 @@ Degradation changes the exit code only when it undermines a green/wait verdict (
 query PRState($owner:String!,$name:String!,$number:Int!,$headRef:String!) {
   repository(owner:$owner,name:$name) {
     pullRequest(number:$number) {
-      id number state isDraft
+      id number state isDraft headRefOid
       mergeable mergeStateStatus reviewDecision baseRefName
       isMergeQueueEnabled viewerCanUpdateBranch
       mergeQueueEntry { position state estimatedTimeToMerge }
@@ -250,6 +259,7 @@ query PRState($owner:String!,$name:String!,$number:Int!,$headRef:String!) {
               name status conclusion detailsUrl
               isRequired(pullRequestNumber:$number)
               checkSuite { workflowRun { databaseId } }
+              annotations(first:50) { nodes { annotationLevel path message } }
             }
             ... on StatusContext {
               context state targetUrl
@@ -263,7 +273,9 @@ query PRState($owner:String!,$name:String!,$number:Int!,$headRef:String!) {
 }
 ```
 
-Verified load-bearing facts: `PullRequest.statusCheckRollup` exists directly (no `commits(last:1)` hop); `isRequired` **requires** `pullRequestId` or `pullRequestNumber` even PR-rooted (error: "A pull request ID or pull request number is required", node nulled, partial data delivered); `mergeStateStatus` needs no preview header; `branchProtectionRule` returns silently-null for non-admins; `contexts(first:101)` → `EXCESSIVE_PAGINATION` **and nulls the rollup subtree** — never over-ask. The codeowner suffix is derived from `reviewRequests[].asCodeOwner`, not `requiresCodeOwnerReviews`; fields the synthesizer never reads (`headRefOid`, `locked`, `isCrossRepository`, `isInMergeQueue`, `aheadBy`, `requiresStrictStatusChecks`, and the per-state count aggregates) are deliberately not selected — the query above is exactly what ships.
+Verified load-bearing facts: `PullRequest.statusCheckRollup` exists directly (no `commits(last:1)` hop); `isRequired` **requires** `pullRequestId` or `pullRequestNumber` even PR-rooted (error: "A pull request ID or pull request number is required", node nulled, partial data delivered); `mergeStateStatus` needs no preview header; `branchProtectionRule` returns silently-null for non-admins; `contexts(first:101)` → `EXCESSIVE_PAGINATION` **and nulls the rollup subtree** — never over-ask. The codeowner suffix is derived from `reviewRequests[].asCodeOwner`, not `requiresCodeOwnerReviews`; fields the synthesizer never reads (`locked`, `isCrossRepository`, `isInMergeQueue`, `aheadBy`, `requiresStrictStatusChecks`, and the per-state count aggregates) are deliberately not selected — the query above is exactly what ships.
+
+The reason of a red check comes from its annotations and not from a comment that a bot writes on the pull request. The annotations sit under the check that the query already reads, so they need no request of their own: on akira-toriyama/facet#540, with 17 checks, the rate-limit cost is 1 with `annotations(first:50)` and without it (measured 2026-12-23). The page is 50 because a job can write ten warnings before the error that gives its reason: a check of akira-toriyama/glyph-livefire#240 holds ten. A comment is a separate field with a long Markdown body, and prq would have to know which bot wrote it and how it is laid out.
 
 ### 3.2 Pagination
 
@@ -420,7 +432,7 @@ Test seams (both used):
 
 | # | case | fixture/source | asserts |
 |---|---|---|---|
-| 1 | clean PR | synthetic | exact stdout, `blockers:[]`, exit 0, ≤120 B |
+| 1 | clean PR | synthetic | exact stdout, `blockers:[]`, exit 0, ≤140 B |
 | 2 | review + failing required + behind + threads | synthetic busy | 4 blockers in precedence order, exact cifail string, len ≤ 1024 |
 | 3 | checkless draft (`statusCheckRollup:null`) | live #13781 capture | `ci:"NONE"`, `draft:true`, review blocker only |
 | 4 | BLOCKED with all-green / zero required contexts | live #13665/#13787 captures | residual `blocked:` blocker; with BPR fixture → `MISSING` blockers instead |
@@ -475,7 +487,7 @@ Test seams (both used):
    `rate_limited`/exit 4 with `retry_after_s` surfaced when the header is
    present; the caller owns the sleep.
 4. **`unresolved_threads` is omitted when 0 or unknown** — the `degraded`
-   token carries the unknown case (§1.1 row 9 simplification).
+   token carries the unknown case (§1.1 simplification).
 5. **`checks` counts come from the walked contexts only** (≤400); past the cap
    `checks_truncated` is the honest signal (aggregate reconciliation deferred),
    and no `+N more checks not shown` non_blocking notice accompanies it — the
@@ -483,8 +495,9 @@ Test seams (both used):
 6. **Degraded vocabulary gains `"checks"`** — a wholly unreadable
    `statusCheckRollup` subtree (distinct from `required`, which means the
    contexts arrived but their required-ness didn't). Pure-enrichment subtrees
-   (`compare`, `reviewRequests`) degrade silently: synthesis re-reports the
-   behind case itself and the codeowner suffix is best-effort.
+   (`compare`, `reviewRequests`, `annotations`) degrade silently: synthesis
+   re-reports the behind case itself, and the codeowner suffix and the
+   annotations are best-effort.
 7. **Ready-to-enqueue reads "rollup ok" as "no required check failing or
    pending"** (i.e. blockers and pending both empty), not "rollup state ==
    SUCCESS" — optional-check failures must not demote an enqueueable PR to the

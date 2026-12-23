@@ -31,6 +31,10 @@ const (
 // query and the contexts-pagination follow-up so the two can never drift.
 // Both evaluate isRequired against $number; the --mine detail query keys it on
 // a node id instead (mine.go) and so does not share this fragment.
+//
+// The page of annotations is 50 and not 10, because a job can write ten warnings
+// before the error that gives its reason. It costs no extra rate-limit point
+// (docs/design.md §3.1).
 const ctxNodeFields = `
           nodes {
             __typename
@@ -41,6 +45,7 @@ const ctxNodeFields = `
               detailsUrl
               isRequired(pullRequestNumber: $number)
               checkSuite { workflowRun { databaseId } }
+              annotations(first: 50) { nodes { annotationLevel path message } }
             }
             ... on StatusContext {
               context
@@ -51,10 +56,9 @@ const ctxNodeFields = `
           }`
 
 // prCoreQuery is the single-PR fetch (§3.1). It selects only fields the
-// synthesizer reads: headRefOid, locked, isInMergeQueue, aheadBy, and
+// synthesizer reads: locked, isInMergeQueue, aheadBy, and
 // requiresStrictStatusChecks are deliberately NOT fetched — nothing consumes
-// them (the merge-queue verdict comes from mergeQueueEntry, and the fp excludes
-// headRefOid by construction — D7).
+// them (the merge-queue verdict comes from mergeQueueEntry).
 const prCoreQuery = `
 query PRState($owner: String!, $name: String!, $number: Int!, $headRef: String!) {
   repository(owner: $owner, name: $name) {
@@ -63,6 +67,7 @@ query PRState($owner: String!, $name: String!, $number: Int!, $headRef: String!)
       number
       state
       isDraft
+      headRefOid
       mergeable
       mergeStateStatus
       reviewDecision
@@ -155,6 +160,13 @@ type ctxNode struct {
 			DatabaseID int64 `json:"databaseId"`
 		} `json:"workflowRun"`
 	} `json:"checkSuite"`
+	Annotations struct {
+		Nodes []struct {
+			AnnotationLevel string `json:"annotationLevel"`
+			Path            string `json:"path"`
+			Message         string `json:"message"`
+		} `json:"nodes"`
+	} `json:"annotations"`
 	// Set on a StatusContext.
 	Context   string `json:"context"`
 	State     string `json:"state"`
@@ -177,6 +189,7 @@ type prNode struct {
 	Number                int    `json:"number"`
 	State                 string `json:"state"`
 	IsDraft               bool   `json:"isDraft"`
+	HeadRefOid            string `json:"headRefOid"` // the single-PR query only
 	Mergeable             string `json:"mergeable"`
 	MergeStateStatus      string `json:"mergeStateStatus"`
 	ReviewDecision        string `json:"reviewDecision"`
@@ -312,6 +325,7 @@ func normalize(pr *prNode, repo string) synth.Input {
 		Number:         pr.Number,
 		PRState:        pr.State,
 		IsDraft:        pr.IsDraft,
+		Head:           pr.HeadRefOid,
 		Mergeable:      pr.Mergeable,
 		MergeState:     pr.MergeStateStatus,
 		ReviewDecision: pr.ReviewDecision,
@@ -371,6 +385,10 @@ func appendContexts(dst []synth.Context, nodes []ctxNode) []synth.Context {
 			c.URL = n.DetailsURL
 			if n.CheckSuite != nil && n.CheckSuite.WorkflowRun != nil {
 				c.RunID = n.CheckSuite.WorkflowRun.DatabaseID
+			}
+			for _, a := range n.Annotations.Nodes {
+				c.Annotations = append(c.Annotations,
+					synth.Annotation{Level: a.AnnotationLevel, Path: a.Path, Message: a.Message})
 			}
 		case "StatusContext":
 			c.Kind = "status"
@@ -443,8 +461,11 @@ func paginate(ctx context.Context, c gh.Doer, vars map[string]interface{}, pr *p
 			} `json:"repository"`
 		}
 		if err := c.Do(ctx, contextsPageQuery, withCursor(vars, cp.EndCursor), &resp); err != nil {
-			in.Degraded = append(in.Degraded, "checks_truncated")
-			break
+			// No token means that only annotations are missing: the page counts (§2.4).
+			if ok, tokens := gh.Partial(err); !ok || len(tokens) > 0 {
+				in.Degraded = append(in.Degraded, "checks_truncated")
+				break
+			}
 		}
 		if resp.Repository.PullRequest == nil || resp.Repository.PullRequest.StatusCheckRollup == nil {
 			break

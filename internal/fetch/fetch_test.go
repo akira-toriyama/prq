@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/cli/go-gh/v2/pkg/api"
 
 	"github.com/akira-toriyama/prq/internal/gh"
+	"github.com/akira-toriyama/prq/internal/synth"
 )
 
 // fakeDoer replays canned responses in order; a response may carry both a
@@ -207,6 +209,75 @@ func TestPRNormalization(t *testing.T) {
 	}
 }
 
+func TestPRReadsARedGateInOneRequest(t *testing.T) {
+	body := `{"repository":{"pullRequest":{
+		"id":"PR_x","number":237,"state":"OPEN","isDraft":true,"headRefOid":"abc",
+		"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","baseRefName":"main",
+		"reviewThreads":{"totalCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]},
+		"statusCheckRollup":{"state":"FAILURE","contexts":{
+			"totalCount":2,"pageInfo":{"hasNextPage":false},
+			"nodes":[
+				{"__typename":"CheckRun","name":"review-gate / gate","status":"COMPLETED","conclusion":"FAILURE",
+				 "isRequired":true,"checkSuite":{"workflowRun":{"databaseId":42}},
+				 "annotations":{"nodes":[
+					{"annotationLevel":"FAILURE","path":".github","message":"Process completed with exit code 1."},
+					{"annotationLevel":"FAILURE","path":".github","message":"a review is needed"}]}},
+				{"__typename":"CheckRun","name":"app","status":"COMPLETED","conclusion":"SUCCESS",
+				 "isRequired":true,"checkSuite":{"workflowRun":null},"annotations":null}]}}}}}`
+	d := &fakeDoer{t: t, responses: []fakeResp{{body: body}}}
+	in, err := PR(ctxTest(), d, noSleep, "o", "r", 237, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.queries) != 1 {
+		t.Fatalf("made %d calls, want 1: the annotations belong in the core query", len(d.queries))
+	}
+	for _, want := range []string{"headRefOid", "annotations(first: 50) { nodes { annotationLevel path message } }"} {
+		if !strings.Contains(d.queries[0], want) {
+			t.Errorf("query lacks %q:\n%s", want, d.queries[0])
+		}
+	}
+	if in.Head != "abc" {
+		t.Errorf("head = %q, want abc", in.Head)
+	}
+	if len(in.Contexts) != 2 {
+		t.Fatalf("contexts = %+v, want 2", in.Contexts)
+	}
+	want := []synth.Annotation{
+		{Level: "FAILURE", Path: ".github", Message: "Process completed with exit code 1."},
+		{Level: "FAILURE", Path: ".github", Message: "a review is needed"},
+	}
+	if got := in.Contexts[0].Annotations; !slices.Equal(got, want) {
+		t.Errorf("annotations = %+v, want %+v", got, want)
+	}
+	if got := in.Contexts[1].Annotations; got != nil {
+		t.Errorf("annotations of a check without any = %+v, want none", got)
+	}
+}
+
+func TestPRUnreadableAnnotationsDoNotDegrade(t *testing.T) {
+	gqlErr := &api.GraphQLError{Errors: []api.GraphQLErrorItem{{
+		Type: "FORBIDDEN",
+		Path: []interface{}{"repository", "pullRequest", "statusCheckRollup", "contexts", "nodes", float64(0), "annotations"},
+	}}}
+	body := `{"repository":{"pullRequest":{
+		"id":"PR_x","number":1,"state":"OPEN","headRefOid":"abc",
+		"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","baseRefName":"main",
+		"reviewThreads":{"totalCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]},
+		"statusCheckRollup":{"state":"SUCCESS","contexts":{
+			"totalCount":1,"pageInfo":{"hasNextPage":false},
+			"nodes":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS",
+				"isRequired":true,"annotations":null}]}}}}}`
+	d := &fakeDoer{t: t, responses: []fakeResp{{body: body, err: gqlErr}}}
+	in, err := PR(ctxTest(), d, noSleep, "o", "r", 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(in.Degraded) != 0 || !in.RequiredKnown {
+		t.Errorf("degraded = %q, requiredKnown = %v: a mergeable PR would exit 3", in.Degraded, in.RequiredKnown)
+	}
+}
+
 func TestPRPaginatesContexts(t *testing.T) {
 	page1 := `{"repository":{"pullRequest":{
 		"id":"PR_x","number":1,"state":"OPEN","mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED",
@@ -232,6 +303,37 @@ func TestPRPaginatesContexts(t *testing.T) {
 	}
 	if c, _ := d.vars[1]["cursor"].(string); c != "C1" {
 		t.Errorf("cursor = %q", c)
+	}
+}
+
+func TestPRUnreadableAnnotationsKeepAContextsPage(t *testing.T) {
+	page1 := `{"repository":{"pullRequest":{
+		"id":"PR_x","number":1,"state":"OPEN","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN",
+		"reviewThreads":{"totalCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]},
+		"statusCheckRollup":{"state":"SUCCESS","contexts":{
+			"totalCount":101,"pageInfo":{"hasNextPage":true,"endCursor":"C1"},"nodes":[]}}}}}`
+	page2 := `{"repository":{"pullRequest":{"statusCheckRollup":{"contexts":{
+		"pageInfo":{"hasNextPage":false},
+		"nodes":[{"__typename":"CheckRun","name":"b","status":"COMPLETED","conclusion":"SUCCESS","isRequired":true,
+			"annotations":null}]}}}}}`
+	for field, want := range map[string][]string{"annotations": nil, "isRequired": {"checks_truncated"}} {
+		t.Run(field, func(t *testing.T) {
+			gqlErr := &api.GraphQLError{Errors: []api.GraphQLErrorItem{{
+				Type: "FORBIDDEN",
+				Path: []interface{}{"repository", "pullRequest", "statusCheckRollup", "contexts", "nodes", float64(0), field},
+			}}}
+			d := &fakeDoer{t: t, responses: []fakeResp{{body: page1}, {body: page2, err: gqlErr}}}
+			in, err := PR(ctxTest(), d, noSleep, "o", "r", 1, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(in.Degraded, want) {
+				t.Errorf("degraded = %q, want %q", in.Degraded, want)
+			}
+			if want == nil && len(in.Contexts) != 1 {
+				t.Errorf("contexts = %+v, want the check of page 2", in.Contexts)
+			}
+		})
 	}
 }
 
@@ -332,6 +434,11 @@ func TestMineTwoPhase(t *testing.T) {
 	}
 	if !strings.Contains(d.queries[1], `isRequired(pullRequestId: "PR_a")`) {
 		t.Error("detail query should use node-id isRequired")
+	}
+	for _, q := range d.queries {
+		if strings.Contains(q, "annotations") || strings.Contains(q, "headRefOid") {
+			t.Errorf("--mine fetches what its rows leave out:\n%s", q)
+		}
 	}
 	blocked := res.Inputs[0] // sorted: o/x#5 first
 	if !blocked.RequiredKnown || len(blocked.Contexts) != 1 || !blocked.Contexts[0].Required {
