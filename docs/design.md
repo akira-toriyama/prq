@@ -216,7 +216,7 @@ go-gh populates the response struct **before** returning `*GraphQLError` (source
 - `reviewThreads` errored → omit `unresolved_threads`, `degraded:["threads"]`, threads blocker disabled.
 - `isRequired` errored on all contexts → `degraded:["required"]`; **conservative fallback**: every failing check becomes a blocker (detail suffixed `(required?)`), every pending check → pending[]. Over-block rather than false-CLEAN.
 - `mergeStateStatus`/`mergeable` null → `degraded:["merge_state"]`, synthesize from components only.
-- `annotations` errored → left out, and no token: a token would turn a mergeable PR into exit 3 for the loss of an explanation.
+- `annotations` errored, on any page of contexts → left out, and no token: a token would turn a mergeable PR into exit 3 for the loss of an explanation.
 - Pagination caps hit → `degraded:["checks_truncated"|"threads_truncated"]` + non_blocking notice; `ci`/`checks` stay exact via aggregates and `totalCount`; `unresolved_threads` becomes a lower bound.
 - BPR null (the normal non-admin case — verified) is **not** degradation; enrichment rows simply don't fire.
 

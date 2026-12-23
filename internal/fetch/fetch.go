@@ -461,8 +461,11 @@ func paginate(ctx context.Context, c gh.Doer, vars map[string]interface{}, pr *p
 			} `json:"repository"`
 		}
 		if err := c.Do(ctx, contextsPageQuery, withCursor(vars, cp.EndCursor), &resp); err != nil {
-			in.Degraded = append(in.Degraded, "checks_truncated")
-			break
+			// No token means that only annotations are missing: the page counts (§2.4).
+			if ok, tokens := gh.Partial(err); !ok || len(tokens) > 0 {
+				in.Degraded = append(in.Degraded, "checks_truncated")
+				break
+			}
 		}
 		if resp.Repository.PullRequest == nil || resp.Repository.PullRequest.StatusCheckRollup == nil {
 			break

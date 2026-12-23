@@ -306,6 +306,37 @@ func TestPRPaginatesContexts(t *testing.T) {
 	}
 }
 
+func TestPRUnreadableAnnotationsKeepAContextsPage(t *testing.T) {
+	page1 := `{"repository":{"pullRequest":{
+		"id":"PR_x","number":1,"state":"OPEN","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN",
+		"reviewThreads":{"totalCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]},
+		"statusCheckRollup":{"state":"SUCCESS","contexts":{
+			"totalCount":101,"pageInfo":{"hasNextPage":true,"endCursor":"C1"},"nodes":[]}}}}}`
+	page2 := `{"repository":{"pullRequest":{"statusCheckRollup":{"contexts":{
+		"pageInfo":{"hasNextPage":false},
+		"nodes":[{"__typename":"CheckRun","name":"b","status":"COMPLETED","conclusion":"SUCCESS","isRequired":true,
+			"annotations":null}]}}}}}`
+	for field, want := range map[string][]string{"annotations": nil, "isRequired": {"checks_truncated"}} {
+		t.Run(field, func(t *testing.T) {
+			gqlErr := &api.GraphQLError{Errors: []api.GraphQLErrorItem{{
+				Type: "FORBIDDEN",
+				Path: []interface{}{"repository", "pullRequest", "statusCheckRollup", "contexts", "nodes", float64(0), field},
+			}}}
+			d := &fakeDoer{t: t, responses: []fakeResp{{body: page1}, {body: page2, err: gqlErr}}}
+			in, err := PR(ctxTest(), d, noSleep, "o", "r", 1, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(in.Degraded, want) {
+				t.Errorf("degraded = %q, want %q", in.Degraded, want)
+			}
+			if want == nil && len(in.Contexts) != 1 {
+				t.Errorf("contexts = %+v, want the check of page 2", in.Contexts)
+			}
+		})
+	}
+}
+
 func TestPRContextPageCap(t *testing.T) {
 	page := func(hasNext bool) string {
 		next := "false"
