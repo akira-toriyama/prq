@@ -212,6 +212,7 @@ Dedup: (a) DIRTY/CONFLICTING emit one conflict blocker; (b) queue membership sup
 | a newer run without a required check that was green in the older one (#245) | `BLOCKED` | does not count: prq prints `MISSING` |
 
 - Where several checks of one name count, prq shows the worst one.
+- Not measured: two pull requests with one head commit, whose runs the rollup holds together. prq lets the newest run stand for both. If GitHub does not, `mergeStateStatus` still says `BLOCKED` or `UNSTABLE`, and prq's `state` follows it.
 - Checks that no workflow run started need no rule here: of two that the Checks API added to one suite under one name, the rollup held only the newer (#246).
 - `ci` stays the rollup's own `state` (D18), which does count the older runs: it read `FAILURE` in each `CLEAN` row above.
 

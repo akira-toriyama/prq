@@ -59,8 +59,8 @@ stderr. The fields to branch on:
                request that is not BLOCKED exits 3
 --mine leaves out head and annotations: run prq on the one pull request.
 
-checks that share a name: when one event starts a workflow more than once on the
-head commit, only the newest run counts, because GitHub decides the merge by it.
+checks that share a name: when an event such as pull_request starts a workflow
+again on the head commit, only the newest run counts, as it does for GitHub.
 Checks from another workflow, another event or the same run all count, and the
 worst one is shown. ci is GitHub's own total, which still counts the older runs:
 it can say FAILURE where no check is listed as red.
