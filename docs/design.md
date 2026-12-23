@@ -287,7 +287,7 @@ Verified load-bearing facts: `PullRequest.statusCheckRollup` exists directly (no
 **Request 1 — discovery + cheap facts** (`$q = "is:pr is:open author:@me archived:false sort:updated-desc repo:a/x repo:a/y"`; multiple `repo:` qualifiers OR — verified):
 
 ```graphql
-query Mine($q:String!,$limit:Int!) {
+query Mine($q:String!,$limit:Int!,$owner0:String!,$name0:String!) {
   search(type:ISSUE, query:$q, first:$limit) {
     issueCount
     nodes { ... on PullRequest {
@@ -298,8 +298,11 @@ query Mine($q:String!,$limit:Int!) {
       statusCheckRollup { state contexts(first:1) { totalCount } }
     } }
   }
+  repo0: repository(owner:$owner0, name:$name0, followRenames:false) { id }
 }
 ```
+
+The query holds one `repoN` lookup per repository in scope, and none when the scope is every repository. The search needs them: for a `repo:` qualifier that matches no repository it returns zero results and no error, the same answer as for a repository without open PRs. The lookup of such a repository returns `NOT_FOUND` with the path `["repoN"]`, so prq can name it (exit 3, §4.3). `followRenames` is off because the search does not follow a rename: `repo:facebook/jest` finds 0 open PRs where `repo:jestjs/jest` finds 171, while a lookup that follows renames resolves both. All of this was measured on 2026-12-23. The same day a query with 43 lookups had cost 1.
 
 **Request 2 — check detail**, only for PRs where rollup ≠ SUCCESS or merge_state == BLOCKED (all-green boards skip it): dynamically built aliased document, **25 aliases per chunk**, using server-issued node IDs (verified pattern):
 
@@ -333,7 +336,7 @@ prq 123 -R owner/repo
 prq owner/repo#123
 prq https://github.com/owner/repo/pull/123
 prq my-branch -R o/r
-prq --mine [--repos a/x,a/y] [--limit 30]
+prq --mine [-R a/x | --repos a/x,a/y] [--limit 30]
 ```
 
 Branch resolution: `pullRequests(headRefName:…, states:OPEN, first:10)`; prefer same-head-repo match, then `@me`-authored, else newest (fork head-name collisions are real — verified). No PR found → stderr `no_pr_found`, exit 4.
@@ -342,9 +345,9 @@ Branch resolution: `pullRequests(headRefName:…, states:OPEN, first:10)`; prefe
 
 | flag | default | purpose |
 |---|---|---|
-| `-R, --repo o/r` | cwd remote | repo context |
+| `-R, --repo o/r` | cwd remote; with `--mine`, none | repo context; with `--mine`, the same as `--repos o/r` |
 | `--mine` | off | NDJSON multi-PR mode |
-| `--repos a/x,a/y` | all `author:@me` | scope for `--mine` (implies it); omitted with `--mine` → all `author:@me` |
+| `--repos a/x,a/y` | all `author:@me` | scope for `--mine` (implies it); with neither `--repos` nor `-R`, `--mine` covers all `author:@me`; together with `-R` → exit 64 |
 | `--limit N` | 30 (max 100) | `--mine` discovery cap |
 | `--retry-budget dur` | `8s` | UNKNOWN retry wall budget; `0` disables |
 | `--no-retry` | off | alias for `--retry-budget 0` |
@@ -360,11 +363,11 @@ No `--json` (JSON is the output), no color/TTY handling, no `--watch` (loops liv
 | **0** | nothing prevents merge | state ∈ {CLEAN, UNSTABLE, MERGED} and rule-3 below doesn't fire. MERGED = 0 + `final:true`. With `draft:true` the merge still needs `gh pr ready` first |
 | **1** | blocked; an actor must act | state ∈ {BLOCKED, CLOSED} (incl. queue UNMERGEABLE). **Degraded inputs never downgrade a 1** — visible blockers are trustworthy |
 | **2** | time will change it; poll again | state ∈ {PENDING, QUEUED, UNKNOWN} with `degraded` empty |
-| **3** | verdict not certifiable / auth | (a) `degraded` non-empty **and** computed state ∈ {CLEAN, UNSTABLE, PENDING, QUEUED, UNKNOWN} — a loop must never treat an unverifiable green as mergeable; (b) hard permission failures: HTTP 401, `FORBIDDEN` on the pullRequest path, SAML enforcement, repo/PR `NOT_FOUND` (masks private-vs-missing — verified) |
+| **3** | verdict not certifiable / auth | (a) `degraded` non-empty **and** computed state ∈ {CLEAN, UNSTABLE, PENDING, QUEUED, UNKNOWN} — a loop must never treat an unverifiable green as mergeable; (b) hard permission failures: HTTP 401, `FORBIDDEN` on the pullRequest path, SAML enforcement, repo/PR `NOT_FOUND` (masks private-vs-missing — verified). Under `--mine` one such repo in the scope fails the whole invocation, and the message names it |
 | **4** | no answer; retry later is meaningful | rate-limit exhausted after one honored `Retry-After` wait (cap 30 s), 5xx, network failure, `--timeout` exceeded, `no_pr_found`, unparsable response |
-| **64** | usage | bad flags/selector; stdout empty |
+| **64** | usage | bad flags/selector, `-R` together with `--repos`; stdout empty |
 
-`--mine` rollup: 4 if the whole invocation failed; else 3 if any line would exit 3; else 1 if any 1; else 2 if any 2; else 0. (Certifiability > blockedness > pendingness.) Per-PR failures become error lines, not invocation failures, unless all targets failed.
+`--mine` rollup: 3 or 4, by the conditions above, if the whole invocation failed; else 3 if any line would exit 3; else 1 if any 1; else 2 if any 2; else 0. (Certifiability > blockedness > pendingness.) Per-PR failures become error lines, not invocation failures, unless all targets failed.
 
 Agent next-action map: 0 → merge (after `gh pr ready` if `draft`; or enqueue if `queue.required`) / stop; 1 → execute blockers in order (each carries its own command where one exists); 2 → sleep, re-poll, diff `fp`; 3 → fix auth / escalate; 4 → retry later or read stderr; 64 → fix invocation.
 

@@ -57,6 +57,7 @@ prq owner/repo#123
 prq https://github.com/owner/repo/pull/123
 prq my-branch -R owner/repo
 prq --mine                 # my open PRs, NDJSON one line per PR (~150 B each)
+prq --mine -R owner/repo   # only that repo
 prq --mine --repos a/x,b/y --limit 30
 ```
 

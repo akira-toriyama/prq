@@ -126,6 +126,26 @@ func retryAfter(e *api.HTTPError) int {
 	return n
 }
 
+// NotFoundRoots lists the top-level response fields (their aliases, where the
+// query gives any) that a GraphQL error reports as NOT_FOUND. A caller that
+// looks up several targets in one request learns from it which ones are missing.
+func NotFoundRoots(err error) []string {
+	var gqlErr *api.GraphQLError
+	if !errors.As(err, &gqlErr) {
+		return nil
+	}
+	var roots []string
+	for _, item := range gqlErr.Errors {
+		if item.Type != "NOT_FOUND" || len(item.Path) != 1 {
+			continue
+		}
+		if root, ok := item.Path[0].(string); ok {
+			roots = append(roots, root)
+		}
+	}
+	return roots
+}
+
 // optionalFields maps response sub-trees prq can answer without to their
 // degraded-vocabulary token (design §1.1 row 16; "checks" is a documented v1
 // addition for a wholly unreadable rollup). An empty token degrades silently:
