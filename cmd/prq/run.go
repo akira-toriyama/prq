@@ -26,12 +26,14 @@ for a failing check, "cifail --run <id> -R <repo>".
 
 usage:
   prq [<number> | <pr-url> | owner/repo#N | <branch>] [-R owner/repo]
-  prq --mine [--repos owner/a,owner/b] [--limit N]
+  prq --mine [-R owner/repo | --repos owner/a,owner/b] [--limit N]
 
 flags:
-  -R, --repo owner/repo    target repository (default: derived from the cwd checkout)
-      --mine               my open PRs, NDJSON one line per PR
-      --repos a/x,b/y      comma-separated repo scope (implies --mine)
+  -R, --repo owner/repo    target repository (default: derived from the cwd checkout);
+                           with --mine, the one repository in scope
+      --mine               my open PRs, NDJSON one line per PR (default scope: every
+                           repository)
+      --repos a/x,b/y      comma-separated repo scope (implies --mine; not with -R)
       --limit N            --mine discovery cap (default 30, max 100)
       --retry-budget dur   mergeable-UNKNOWN probe budget (default 8s; 0 disables)
       --no-retry           alias for --retry-budget 0
@@ -57,7 +59,8 @@ exit: 0 nothing prevents the merge (CLEAN, UNSTABLE, MERGED); with
         "draft":true, run "gh pr ready" first
       1 blocked, an actor must act (BLOCKED, CLOSED)
       2 time will change it, poll again (PENDING, QUEUED, UNKNOWN)
-      3 auth or permission failure, or a verdict prq cannot certify
+      3 auth or permission failure, a repository or pull request that is missing
+        or hidden from this token, or a verdict prq cannot certify
       4 transient failure, retrying later is meaningful
       64 usage
 `
@@ -111,7 +114,9 @@ func run(args []string, stdout, stderr io.Writer, d deps) int {
 	if noRetry {
 		retryBudget = 0
 	}
-	if reposFlag != "" {
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if given["repos"] {
 		mine = true
 	}
 
@@ -125,7 +130,15 @@ func run(args []string, stdout, stderr io.Writer, d deps) int {
 		if limit < 1 || limit > 100 {
 			return emitUsage(stderr, "--limit must be 1..100")
 		}
-		return runMine(ctx, stdout, stderr, d, reposFlag, limit)
+		// An empty value, as an unset shell variable gives, must not mean every repo.
+		if (given["R"] || given["repo"] || given["repos"]) && repoFlag+reposFlag == "" {
+			return emitUsage(stderr, "-R or --repos is empty: name a repository, or drop the flag to cover every one")
+		}
+		repos, err := mineScope(repoFlag, reposFlag)
+		if err != nil {
+			return emit(stderr, err)
+		}
+		return runMine(ctx, stdout, stderr, d, repos, limit)
 	}
 	if len(positionals) > 1 {
 		return emitUsage(stderr, "at most one target: a PR number, URL, owner/repo#N, or branch")
@@ -168,23 +181,41 @@ func runSingle(ctx context.Context, stdout, stderr io.Writer, d deps, repoFlag, 
 	return exitForReport(report)
 }
 
-func runMine(ctx context.Context, stdout, stderr io.Writer, d deps, reposFlag string, limit int) int {
+// mineScope returns the repos --mine is limited to; nil means every repo.
+func mineScope(repoFlag, reposFlag string) ([]string, error) {
+	if repoFlag != "" && reposFlag != "" {
+		return nil, &usageError{msg: "-R and --repos both set the scope of --mine: pass one of them"}
+	}
+	if repoFlag != "" {
+		if !isOwnerRepo(repoFlag) {
+			return nil, &usageError{msg: fmt.Sprintf("-R must be owner/repo, got %q", repoFlag)}
+		}
+		return []string{repoFlag}, nil
+	}
 	var repos []string
 	for _, r := range strings.Split(reposFlag, ",") {
 		r = strings.TrimSpace(r)
 		if r == "" {
 			continue
 		}
-		if !strings.Contains(r, "/") {
-			return emitUsage(stderr, fmt.Sprintf("--repos entries must be owner/repo, got %q", r))
+		if !isOwnerRepo(r) {
+			return nil, &usageError{msg: fmt.Sprintf("--repos entries must be owner/repo, got %q", r)}
 		}
 		repos = append(repos, r)
 	}
 	if reposFlag != "" && len(repos) == 0 {
 		// "--repos ," must not silently widen the scope to every repo.
-		return emitUsage(stderr, "--repos contains no owner/repo entries")
+		return nil, &usageError{msg: "--repos contains no owner/repo entries"}
 	}
+	return repos, nil
+}
 
+func isOwnerRepo(s string) bool {
+	owner, name, ok := strings.Cut(s, "/")
+	return ok && owner != "" && name != "" && !strings.Contains(name, "/")
+}
+
+func runMine(ctx context.Context, stdout, stderr io.Writer, d deps, repos []string, limit int) int {
 	client, err := d.client()
 	if err != nil {
 		return emit(stderr, err)

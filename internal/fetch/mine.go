@@ -3,6 +3,7 @@ package fetch
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -18,8 +19,10 @@ import (
 // chunkSize caps the aliases of one phase-2 request (§3.4).
 const chunkSize = 25
 
+// mineQuery takes the variable declarations and the lookups of the repos in
+// scope, which mineRequest writes.
 const mineQuery = `
-query Mine($q: String!, $limit: Int!) {
+query Mine($q: String!, $limit: Int!%s) {
   search(type: ISSUE, query: $q, first: $limit) {
     issueCount
     nodes {
@@ -40,7 +43,42 @@ query Mine($q: String!, $limit: Int!) {
       }
     }
   }
-}`
+%s}`
+
+// mineRequest builds the phase-1 request. The search answers a repo: qualifier
+// that matches no repository with zero results and no error, so each repo in
+// scope is also looked up by name in the same request. followRenames is off
+// because the search does not follow a rename either.
+func mineRequest(repos []string, limit int) (query string, vars map[string]interface{}) {
+	var q, decls, lookups strings.Builder
+	q.WriteString("is:pr is:open author:@me archived:false sort:updated-desc")
+	vars = map[string]interface{}{"limit": limit}
+	for i, r := range repos {
+		owner, name, _ := strings.Cut(r, "/")
+		q.WriteString(" repo:" + r)
+		fmt.Fprintf(&decls, ", $owner%d: String!, $name%d: String!", i, i)
+		fmt.Fprintf(&lookups, "  %s: repository(owner: $owner%d, name: $name%d, followRenames: false) { id }\n",
+			repoAlias(i), i, i)
+		vars[fmt.Sprintf("owner%d", i)] = owner
+		vars[fmt.Sprintf("name%d", i)] = name
+	}
+	vars["q"] = q.String()
+	return fmt.Sprintf(mineQuery, decls.String(), lookups.String()), vars
+}
+
+func repoAlias(i int) string { return fmt.Sprintf("repo%d", i) }
+
+// missingRepos names the repos in scope that GitHub reports as NOT_FOUND.
+func missingRepos(err error, repos []string) []string {
+	roots := gh.NotFoundRoots(err)
+	var missing []string
+	for i, r := range repos {
+		if slices.Contains(roots, repoAlias(i)) {
+			missing = append(missing, r)
+		}
+	}
+	return missing
+}
 
 type mineResp struct {
 	Search struct {
@@ -55,21 +93,21 @@ type MineResult struct {
 	Truncated bool
 }
 
+// Mine polls the caller's open PRs. repos narrows the poll to those owner/name
+// repositories; empty means every repository.
 func Mine(ctx context.Context, c gh.Doer, repos []string, limit int) (MineResult, error) {
-	var q strings.Builder
-	q.WriteString("is:pr is:open author:@me archived:false sort:updated-desc")
-	for _, r := range repos {
-		q.WriteString(" repo:")
-		q.WriteString(r)
-	}
+	query, vars := mineRequest(repos, limit)
 
 	var resp mineResp
 	var partials []gh.PartialItem
-	err := c.Do(ctx, mineQuery, map[string]interface{}{"q": q.String(), "limit": limit}, &resp)
+	err := c.Do(ctx, query, vars, &resp)
 	if err != nil {
+		if missing := missingRepos(err, repos); len(missing) > 0 {
+			return MineResult{}, &gh.NotFoundError{What: strings.Join(missing, ", ")}
+		}
 		ok, items := gh.PartialItems(err)
 		if !ok {
-			return MineResult{}, gh.Classify(err, "search: "+q.String())
+			return MineResult{}, gh.Classify(err, fmt.Sprintf("search: %s", vars["q"]))
 		}
 		partials = items
 	}

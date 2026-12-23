@@ -343,6 +343,66 @@ func TestMineTwoPhase(t *testing.T) {
 	}
 }
 
+func TestMineLooksUpEachRepoInScope(t *testing.T) {
+	empty := `{"search":{"issueCount":0,"nodes":[]}}`
+	d := &fakeDoer{t: t, responses: []fakeResp{{body: empty}, {body: empty}}}
+
+	if _, err := Mine(ctxTest(), d, []string{"o/x", "p/y"}, 30); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.queries) != 1 {
+		t.Fatalf("made %d calls, want 1: the lookups belong in the search request", len(d.queries))
+	}
+	for _, want := range []string{
+		"query Mine($q: String!, $limit: Int!, $owner0: String!, $name0: String!, $owner1: String!, $name1: String!) {",
+		"repo0: repository(owner: $owner0, name: $name0, followRenames: false) { id }",
+		"repo1: repository(owner: $owner1, name: $name1, followRenames: false) { id }",
+	} {
+		if !strings.Contains(d.queries[0], want) {
+			t.Errorf("query lacks %q:\n%s", want, d.queries[0])
+		}
+	}
+	for k, want := range map[string]string{"owner0": "o", "name0": "x", "owner1": "p", "name1": "y"} {
+		if d.vars[0][k] != want {
+			t.Errorf("$%s = %v, want %q", k, d.vars[0][k], want)
+		}
+	}
+
+	if _, err := Mine(ctxTest(), d, nil, 30); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(d.queries[1], "repository(") {
+		t.Errorf("a poll of every repo has nothing to look up:\n%s", d.queries[1])
+	}
+}
+
+func TestMineMissingRepos(t *testing.T) {
+	notFound := func(alias string) api.GraphQLErrorItem {
+		return api.GraphQLErrorItem{Type: "NOT_FOUND", Path: []interface{}{alias}}
+	}
+	threads := api.GraphQLErrorItem{Type: "FORBIDDEN",
+		Path: []interface{}{"search", "nodes", float64(0), "reviewThreads"}}
+	cases := []struct {
+		name  string
+		items []api.GraphQLErrorItem
+		want  string
+	}{
+		{"one of three", []api.GraphQLErrorItem{notFound("repo1")}, "o/b"},
+		{"two of three, in scope order", []api.GraphQLErrorItem{notFound("repo2"), notFound("repo0")}, "o/a, o/c"},
+		{"beside a tolerable error", []api.GraphQLErrorItem{threads, notFound("repo1")}, "o/b"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &fakeDoer{t: t, responses: []fakeResp{{body: mineSearchBody, err: &api.GraphQLError{Errors: tc.items}}}}
+			_, err := Mine(ctxTest(), d, []string{"o/a", "o/b", "o/c"}, 30)
+			var nf *gh.NotFoundError
+			if !errors.As(err, &nf) || nf.What != tc.want {
+				t.Errorf("err = %v, want NotFoundError naming %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestMineAllGreenSkipsPhaseTwo(t *testing.T) {
 	body := `{"search":{"issueCount":1,"nodes":[
 		{"id":"PR_b","number":6,"repository":{"nameWithOwner":"o/y"},"state":"OPEN",

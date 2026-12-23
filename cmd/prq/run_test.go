@@ -16,6 +16,7 @@ import (
 type fakeDoer struct {
 	t         *testing.T
 	responses []fakeResp
+	vars      []map[string]interface{}
 }
 
 type fakeResp struct {
@@ -23,7 +24,8 @@ type fakeResp struct {
 	err  error
 }
 
-func (f *fakeDoer) Do(_ context.Context, query string, _ map[string]interface{}, response interface{}) error {
+func (f *fakeDoer) Do(_ context.Context, query string, vars map[string]interface{}, response interface{}) error {
+	f.vars = append(f.vars, vars)
 	if len(f.responses) == 0 {
 		f.t.Fatalf("unexpected call:\n%s", query)
 	}
@@ -217,6 +219,52 @@ func TestRunMineNDJSON(t *testing.T) {
 	}
 }
 
+func TestRunMineRepoFlagIsTheScope(t *testing.T) {
+	search := func(args ...string) string {
+		var stdout, stderr bytes.Buffer
+		doer := &fakeDoer{t: t, responses: []fakeResp{{body: `{"search":{"issueCount":0,"nodes":[]}}`}}}
+		if code := run(args, &stdout, &stderr, testDeps(t, doer)); code != 0 {
+			t.Fatalf("%v: exit = %d, want 0; stderr: %s", args, code, stderr.String())
+		}
+		q, _ := doer.vars[0]["q"].(string)
+		return q
+	}
+	viaR, viaRepos := search("--mine", "-R", "o/x"), search("--mine", "--repos", "o/x")
+	if !strings.HasSuffix(viaR, " repo:o/x") {
+		t.Errorf("--mine -R o/x searched %q, want it limited to repo:o/x", viaR)
+	}
+	if viaR != viaRepos {
+		t.Errorf("-R searched %q, --repos searched %q, want the same", viaR, viaRepos)
+	}
+}
+
+func TestRunMineMissingRepoIsExitThree(t *testing.T) {
+	// The PR of the visible repo must not reach stdout: a partial board would
+	// read as the whole one.
+	body := `{"search":{"issueCount":1,"nodes":[
+		{"id":"PR_a","number":5,"repository":{"nameWithOwner":"o/x"},"state":"OPEN",
+		 "mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","baseRefName":"main",
+		 "reviewThreads":{"totalCount":0,"nodes":[]},"statusCheckRollup":null}]},
+		"repo0":{"id":"R_x"},"repo1":null}`
+	gqlErr := &api.GraphQLError{Errors: []api.GraphQLErrorItem{{
+		Type: "NOT_FOUND", Path: []interface{}{"repo1"},
+		Message: "Could not resolve to a Repository with the name 'o/typo'.",
+	}}}
+	var stdout, stderr bytes.Buffer
+	d := testDeps(t, &fakeDoer{t: t, responses: []fakeResp{{body: body, err: gqlErr}}})
+
+	if code := run([]string{"--mine", "--repos", "o/x,o/typo"}, &stdout, &stderr, d); code != 3 {
+		t.Fatalf("exit = %d, want 3; stderr: %s", code, stderr.String())
+	}
+	want := `{"error":{"code":"not_found_or_forbidden","message":"not found (or no access): o/typo"}}` + "\n"
+	if stderr.String() != want {
+		t.Errorf("stderr = %s, want %s", stderr.String(), want)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout not empty: %s", stdout.String())
+	}
+}
+
 func TestRunUsageErrors(t *testing.T) {
 	cases := []struct {
 		name string
@@ -228,6 +276,14 @@ func TestRunUsageErrors(t *testing.T) {
 		{"bad url", []string{"https://github.com/cli/cli/issues/1"}},
 		{"unknown flag", []string{"--nope"}},
 		{"bad limit", []string{"--mine", "--limit", "0"}},
+		{"mine with -R and --repos", []string{"--mine", "-R", "o/x", "--repos", "o/y"}},
+		{"--repos with -R, --mine implied", []string{"--repos", "o/y", "-R", "o/x"}},
+		{"mine with a bad -R", []string{"--mine", "-R", "nodash"}},
+		{"mine with a list in -R", []string{"--mine", "-R", "o/x,o/y"}},
+		{"mine with an empty -R", []string{"--mine", "-R", ""}},
+		{"empty --repos, --mine implied", []string{"--repos", ""}},
+		{"repos entry without a name", []string{"--repos", "o/"}},
+		{"repos entry with a third part", []string{"--repos", "o/x/y"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
