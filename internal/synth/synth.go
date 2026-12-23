@@ -65,6 +65,9 @@ type Context struct {
 	Required   bool
 	RunID      int64  // Actions workflow run id for the cifail handoff (0 = none)
 	URL        string // detailsUrl / targetUrl
+	// WorkflowID and Event say what started the run (0 and "" = no run); see current.
+	WorkflowID int64
+	Event      string
 	// Annotations is what the check attached to itself (checks only).
 	Annotations []Annotation
 }
@@ -291,6 +294,7 @@ func Summarize(in Input) Report {
 // and not written to r, because the fingerprint needs them before the caps.
 func decompose(r *Report, in Input) (blockers, pending []entry) {
 	prNum := in.Number
+	in.Contexts = current(in.Contexts)
 
 	switch in.ReviewDecision {
 	case "CHANGES_REQUESTED":
@@ -393,9 +397,9 @@ func analyzeContexts(r *Report, in Input) (blockers, pending []entry, counts Che
 	var reqFailed, optFailed []Context
 	optPendingCount := 0
 
-	// Dedup by (kind, name), keeping the WORST occurrence: the rollup can
-	// carry the same check name from several suites (re-runs, matrices) in
-	// arbitrary order, and a green duplicate must not shadow a red one.
+	// Dedup by (kind, name), keeping the WORST occurrence: GitHub counts each of
+	// the checks that current leaves under one name (two workflows, two events, a
+	// matrix), so a green duplicate must not shadow a red one.
 	var order []string
 	best := map[string]Context{}
 	rank := func(c Context) int {
@@ -468,6 +472,26 @@ func analyzeContexts(r *Report, in Input) (blockers, pending []entry, counts Che
 	}
 	r.Annotations = append(annotationLines(reqFailed), annotationLines(optFailed)...)
 	return blockers, pending, counts
+}
+
+// current leaves out the checks of a workflow run that a newer run has replaced.
+// The rollup keeps every run of a commit, but of the runs that one event started of
+// one workflow, GitHub decides the merge by the newest alone (measured,
+// docs/design.md §2.2). Newest is by run id and not by check: a re-run keeps its run
+// id, so re-running an older run does not make it count again.
+func current(contexts []Context) []Context {
+	type source struct {
+		workflow int64
+		event    string
+	}
+	newest := map[source]int64{}
+	for _, c := range contexts {
+		src := source{c.WorkflowID, c.Event}
+		newest[src] = max(newest[src], c.RunID)
+	}
+	return slices.DeleteFunc(slices.Clone(contexts), func(c Context) bool {
+		return c.WorkflowID != 0 && c.RunID < newest[source{c.WorkflowID, c.Event}]
+	})
 }
 
 // jobPath is the path GitHub gives an annotation that names no file: what a job

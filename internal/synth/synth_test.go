@@ -780,6 +780,89 @@ func TestReviewFixes(t *testing.T) {
 	})
 }
 
+func TestOnlyTheNewestRunCounts(t *testing.T) {
+	const workflow, otherWorkflow = 7, 8
+	probe := func(runID, workflowID int64, event, conclusion string) Context {
+		c := Context{Kind: "check", Name: "probe", Status: "COMPLETED", Conclusion: conclusion,
+			RunID: runID, WorkflowID: workflowID, Event: event}
+		if conclusion == "" {
+			c.Status = "IN_PROGRESS"
+		}
+		if conclusion == "FAILURE" {
+			c.Annotations = []Annotation{jobError("no")}
+		}
+		return c
+	}
+	red := probe(1, workflow, "pull_request", "FAILURE")
+	other := probe(2, workflow, "pull_request", "SUCCESS")
+	other.Name = "other"
+
+	// red is the older run in every case; the word is how prq reads the pair.
+	cases := map[string]struct {
+		second Context
+		want   string // "red <run id>" | "green" | "running"
+	}{
+		"a newer green run replaces it":              {probe(2, workflow, "pull_request", "SUCCESS"), "green"},
+		"a newer run that skipped it replaces it":    {probe(2, workflow, "pull_request", "SKIPPED"), "green"},
+		"a newer run that still runs replaces it":    {probe(2, workflow, "pull_request", ""), "running"},
+		"a newer red run is the one shown":           {probe(2, workflow, "pull_request", "FAILURE"), "red 2"},
+		"the run of another event does not":          {probe(2, workflow, "push", "SUCCESS"), "red 1"},
+		"the run of another workflow does not":       {probe(2, otherWorkflow, "pull_request", "SUCCESS"), "red 1"},
+		"a green check of the same run does not":     {probe(1, workflow, "pull_request", "SUCCESS"), "red 1"},
+		"a check that no workflow started does not":  {probe(0, 0, "", "SUCCESS"), "red 1"},
+		"a newer run without that check replaces it": {other, "green"},
+	}
+	for name, tc := range cases {
+		for _, required := range []bool{true, false} {
+			for _, newestFirst := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s/required=%v/newestFirst=%v", name, required, newestFirst), func(t *testing.T) {
+					contexts := []Context{red, tc.second}
+					if newestFirst {
+						contexts = []Context{tc.second, red}
+					}
+					for i := range contexts {
+						contexts[i].Required = required
+					}
+					in := open()
+					in.Contexts = contexts
+					r := Synthesize(in)
+
+					failures, suffix := r.Blockers, ""
+					if !required {
+						failures, suffix = r.NonBlocking, " (optional)"
+					}
+					var runID int64
+					if _, err := fmt.Sscanf(tc.want, "red %d", &runID); err == nil {
+						want := []string{fmt.Sprintf("check: 'probe' FAILING%s -> cifail --run %d -R o/r", suffix, runID)}
+						if !reflect.DeepEqual(failures, want) || len(r.Annotations) != 1 {
+							t.Errorf("failures = %q, annotations = %q, want %q and one annotation", failures, r.Annotations, want)
+						}
+						return
+					}
+					if out := fmt.Sprint(r.Blockers, r.NonBlocking, r.Annotations); strings.Contains(out, "FAILING") || strings.Contains(out, "says") {
+						t.Errorf("the replaced run is still shown: %s", out)
+					}
+					waits := r.Checks != nil && r.Checks.ReqRun+r.Checks.OptRun == 1
+					if waits != (tc.want == "running") {
+						t.Errorf("checks = %+v, want %s", r.Checks, tc.want)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestARequiredCheckTheNewestRunLacksIsMissing(t *testing.T) {
+	in := blockedBy(
+		Context{Kind: "check", Name: "gate", Status: "COMPLETED", Conclusion: "SUCCESS", Required: true, RunID: 1, WorkflowID: 7, Event: "pull_request"},
+		Context{Kind: "check", Name: "other", Status: "COMPLETED", Conclusion: "SUCCESS", RunID: 2, WorkflowID: 7, Event: "pull_request"})
+	in.MissingRequired = []string{"gate"}
+	want := []string{"check: 'gate' MISSING (required, never reported)"}
+	if got := Synthesize(in).Blockers; !reflect.DeepEqual(got, want) {
+		t.Errorf("blockers = %q, want %q", got, want)
+	}
+}
+
 func TestLineAndListCaps(t *testing.T) {
 	t.Run("over-long action is dropped whole", func(t *testing.T) {
 		i := open()

@@ -186,7 +186,7 @@ Pure function `synth.Synthesize(Facts) Verdict`. Evaluation: **terminal gate →
 | optional context failing | any failure state | non_blocking `check: '<n>' FAILING (optional) -> …` (cap 5, then aggregate) |
 | optional contexts pending | any | non_blocking `<k> optional checks pending` (one aggregate entry) |
 | `statusCheckRollup==null` | | `ci:"NONE"`; no check rows (verified: cli/cli#13781) |
-| BPR visible: names in `requiredStatusCheckContexts` absent from rollup | | blocker `check: '<n>' MISSING (required, never reported)` — the fork-PR never-started case (observed shape: cli/cli#13787/#13665: BLOCKED, all-green or zero required contexts) |
+| BPR visible: names in `requiredStatusCheckContexts` absent from the rollup's newest runs | | blocker `check: '<n>' MISSING (required, never reported)` — the fork-PR never-started case (observed shape: cli/cli#13787/#13665: BLOCKED, all-green or zero required contexts) |
 | `mergeable==CONFLICTING` | | blocker `conflict: merge conflicts with <base>` |
 | `mergeStateStatus==BEHIND` | compare succeeded | blocker `behind: <N> commits behind <base>` (+ update-branch action iff `viewerCanUpdateBranch`) |
 | | compare failed | blocker `behind: out of date with <base>` + `degraded:["behind"]` |
@@ -196,6 +196,25 @@ Pure function `synth.Synthesize(Facts) Verdict`. Evaluation: **terminal gate →
 | `locked==true` (OPEN) | | nothing — locking does not block merge |
 
 Dedup: (a) DIRTY/CONFLICTING emit one conflict blocker; (b) queue membership suppresses `behind`; (c) `MISSING` never duplicates a name already reported as EXPECTED/pending.
+
+**Which checks count.** The rollup keeps every workflow run of the head commit. A second run on one commit is ordinary: a label, an edited title or a review starts one. Of the runs that one event started of one workflow, only the newest counts, and prq reads none of the checks of the older ones. `current` in `internal/synth` does this before any row above. It follows GitHub, whose `mergeStateStatus` was read on 2026-12-23 on pull requests in glyph-livefire that were closed without merging. The older check was red in each row but the last:
+
+| On one commit | `mergeStateStatus` | The older run |
+|---|---|---|
+| a newer green run of the same workflow and event ([#245](https://github.com/akira-toriyama/glyph-livefire/pull/245)) | `CLEAN` | does not count |
+| the same, with the older run re-run after it, red again (#245) | `CLEAN` | does not count |
+| a newer run that skipped the check (#245) | `CLEAN` | does not count |
+| a newer run without a check of that name ([#247](https://github.com/akira-toriyama/glyph-livefire/pull/247)) | `CLEAN` | does not count |
+| a newer green run that another event started (#247) | `BLOCKED` if required, `UNSTABLE` if optional | counts |
+| a newer green run of another workflow ([#248](https://github.com/akira-toriyama/glyph-livefire/pull/248)) | `BLOCKED` if required, `UNSTABLE` if optional | counts |
+| the same, where the two workflow files have one `name:` (#248) | `UNSTABLE`; measured on an optional check only | counts |
+| a red and a green check of one name in the same run ([#246](https://github.com/akira-toriyama/glyph-livefire/pull/246)) | `BLOCKED` if required, `UNSTABLE` if optional | both count |
+| a newer run without a required check that was green in the older one (#245) | `BLOCKED` | does not count: prq prints `MISSING` |
+
+- Where several checks of one name count, prq shows the worst one.
+- Not measured: two pull requests with one head commit, whose runs the rollup holds together. prq lets the newest run stand for both. If GitHub does not, `mergeStateStatus` still says `BLOCKED` or `UNSTABLE`, and prq's `state` follows it.
+- Checks that no workflow run started need no rule here: of two that the Checks API added to one suite under one name, the rollup held only the newer (#246).
+- `ci` stays the rollup's own `state` (D18), which does count the older runs: it read `FAILURE` in each `CLEAN` row above.
 
 ### 2.3 `mergeStateStatus` — every enum value (live enum: `DIRTY, UNKNOWN, BLOCKED, BEHIND, UNSTABLE, HAS_HOOKS, CLEAN`; no `DRAFT` in live schema — draft comes from `isDraft`)
 
@@ -258,7 +277,7 @@ query PRState($owner:String!,$name:String!,$number:Int!,$headRef:String!) {
             ... on CheckRun {
               name status conclusion detailsUrl
               isRequired(pullRequestNumber:$number)
-              checkSuite { workflowRun { databaseId } }
+              checkSuite { workflowRun { databaseId event workflow { databaseId } } }
               annotations(first:50) { nodes { annotationLevel path message } }
             }
             ... on StatusContext {
@@ -325,7 +344,7 @@ query {
       __typename
       ... on CheckRun { name status conclusion detailsUrl
         isRequired(pullRequestId:"PR_kwDO…")
-        checkSuite { workflowRun { databaseId } } }
+        checkSuite { workflowRun { databaseId event workflow { databaseId } } } }
       ... on StatusContext { context state targetUrl
         isRequired(pullRequestId:"PR_kwDO…") }
     } } } } }

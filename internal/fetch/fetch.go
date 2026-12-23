@@ -44,7 +44,7 @@ const ctxNodeFields = `
               conclusion
               detailsUrl
               isRequired(pullRequestNumber: $number)
-              checkSuite { workflowRun { databaseId } }
+              checkSuite { workflowRun { databaseId event workflow { databaseId } } }
               annotations(first: 50) { nodes { annotationLevel path message } }
             }
             ... on StatusContext {
@@ -157,7 +157,11 @@ type ctxNode struct {
 	DetailsURL string `json:"detailsUrl"`
 	CheckSuite *struct {
 		WorkflowRun *struct {
-			DatabaseID int64 `json:"databaseId"`
+			DatabaseID int64  `json:"databaseId"`
+			Event      string `json:"event"`
+			Workflow   struct {
+				DatabaseID int64 `json:"databaseId"`
+			} `json:"workflow"`
 		} `json:"workflowRun"`
 	} `json:"checkSuite"`
 	Annotations struct {
@@ -384,7 +388,8 @@ func appendContexts(dst []synth.Context, nodes []ctxNode) []synth.Context {
 			c.Conclusion = n.Conclusion
 			c.URL = n.DetailsURL
 			if n.CheckSuite != nil && n.CheckSuite.WorkflowRun != nil {
-				c.RunID = n.CheckSuite.WorkflowRun.DatabaseID
+				run := n.CheckSuite.WorkflowRun
+				c.RunID, c.Event, c.WorkflowID = run.DatabaseID, run.Event, run.Workflow.DatabaseID
 			}
 			for _, a := range n.Annotations.Nodes {
 				c.Annotations = append(c.Annotations,
