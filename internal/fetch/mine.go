@@ -201,7 +201,7 @@ func resolveDetail(ctx context.Context, c gh.Doer, inputs []synth.Input, ids []s
       __typename
       ... on CheckRun { name status conclusion detailsUrl
         isRequired(pullRequestId: %q)
-        checkSuite { workflowRun { databaseId } } }
+        checkSuite { workflowRun { databaseId event workflow { databaseId } } } }
       ... on StatusContext { context state targetUrl
         isRequired(pullRequestId: %q) }
     }

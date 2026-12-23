@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -180,7 +181,7 @@ func TestPRNormalization(t *testing.T) {
 		"statusCheckRollup":{"state":"FAILURE","contexts":{
 			"totalCount":1,"pageInfo":{"hasNextPage":false},
 			"nodes":[{"__typename":"CheckRun","name":"lint","status":"COMPLETED","conclusion":"FAILURE",
-				"isRequired":true,"checkSuite":{"workflowRun":{"databaseId":42}}}]}}}}}`
+				"isRequired":true,"checkSuite":{"workflowRun":{"databaseId":42,"event":"push","workflow":{"databaseId":7}}}}]}}}}}`
 	d := &fakeDoer{t: t, responses: []fakeResp{{body: body}}}
 	in, err := PR(ctxTest(), d, noSleep, "o", "r", 9, 0)
 	if err != nil {
@@ -198,8 +199,10 @@ func TestPRNormalization(t *testing.T) {
 	if in.Queue == nil || in.Queue.Position != 2 || in.Queue.ETASec != 300 {
 		t.Errorf("queue = %+v", in.Queue)
 	}
-	if len(in.Contexts) != 1 || !in.Contexts[0].Required || in.Contexts[0].RunID != 42 {
-		t.Errorf("contexts = %+v", in.Contexts)
+	want := []synth.Context{{Kind: "check", Name: "lint", Status: "COMPLETED", Conclusion: "FAILURE",
+		Required: true, RunID: 42, WorkflowID: 7, Event: "push"}}
+	if !reflect.DeepEqual(in.Contexts, want) {
+		t.Errorf("contexts = %+v, want %+v", in.Contexts, want)
 	}
 	if len(in.MissingRequired) != 1 || in.MissingRequired[0] != "ci/x" {
 		t.Errorf("missingRequired = %v", in.MissingRequired)
@@ -208,6 +211,9 @@ func TestPRNormalization(t *testing.T) {
 		t.Errorf("headRef var = %q", v)
 	}
 }
+
+// runFields is what tells an older run from the newest one.
+const runFields = "workflowRun { databaseId event workflow { databaseId } }"
 
 func TestPRReadsARedGateInOneRequest(t *testing.T) {
 	body := `{"repository":{"pullRequest":{
@@ -232,7 +238,7 @@ func TestPRReadsARedGateInOneRequest(t *testing.T) {
 	if len(d.queries) != 1 {
 		t.Fatalf("made %d calls, want 1: the annotations belong in the core query", len(d.queries))
 	}
-	for _, want := range []string{"headRefOid", "annotations(first: 50) { nodes { annotationLevel path message } }"} {
+	for _, want := range []string{"headRefOid", runFields, "annotations(first: 50) { nodes { annotationLevel path message } }"} {
 		if !strings.Contains(d.queries[0], want) {
 			t.Errorf("query lacks %q:\n%s", want, d.queries[0])
 		}
@@ -434,6 +440,9 @@ func TestMineTwoPhase(t *testing.T) {
 	}
 	if !strings.Contains(d.queries[1], `isRequired(pullRequestId: "PR_a")`) {
 		t.Error("detail query should use node-id isRequired")
+	}
+	if !strings.Contains(d.queries[1], runFields) {
+		t.Errorf("detail query lacks %q, so an older run would still count", runFields)
 	}
 	for _, q := range d.queries {
 		if strings.Contains(q, "annotations") || strings.Contains(q, "headRefOid") {
