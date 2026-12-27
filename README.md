@@ -104,8 +104,8 @@ verified against the live GitHub GraphQL schema.
 ## Development
 
 ```sh
-go build ./... && go vet ./... && go test ./...   # green == CI green
-go build -o prq ./cmd/prq                          # local binary
+sh scripts/check.sh         # module hygiene, build, vet, go test -race, golangci-lint, govulncheck, smoke
+go build -o prq ./cmd/prq   # local binary
 ```
 
 ## License
