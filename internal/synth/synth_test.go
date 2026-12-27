@@ -334,6 +334,20 @@ func TestDecisionTable(t *testing.T) {
 			blockers: []string{"check: 'absent' MISSING (required, never reported)"},
 		},
 		{
+			name: "a missing required context listed twice is one blocker",
+			in: func() Input {
+				i := open()
+				i.MergeState = "BLOCKED"
+				i.MissingRequired = []string{"b", "a", "b"}
+				return i
+			},
+			state: StateBlocked,
+			blockers: []string{
+				"check: 'a' MISSING (required, never reported)",
+				"check: 'b' MISSING (required, never reported)",
+			},
+		},
+		{
 			name: "missing required does not override a CLEAN verdict",
 			in: func() Input {
 				i := open()

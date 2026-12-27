@@ -212,6 +212,68 @@ func TestPRNormalization(t *testing.T) {
 	}
 }
 
+// TestPRNamesTheRequiredChecksThatNeverReported goes through synth, because what
+// matters is the blocker line and not which list a name came from.
+func TestPRNamesTheRequiredChecksThatNeverReported(t *testing.T) {
+	const (
+		noProtection = `null`
+		protection   = `{"requiresConversationResolution":false,"requiredStatusCheckContexts":["gate","lint"]}`
+		// GitHub answers {} for the parameters of a rule of another type, and null
+		// for a rule that has none.
+		oneRuleset = `{"nodes":[{"parameters":{}},{"parameters":null},
+			{"parameters":{"requiredStatusChecks":[{"context":"gate"},{"context":"ci"}]}}]}`
+		twoRulesets = `{"nodes":[{"parameters":{"requiredStatusChecks":[{"context":"gate"}]}},
+			{"parameters":{"requiredStatusChecks":[{"context":"gate"},{"context":"history"}]}}]}`
+		hidden = "blocked: cause not visible to this token (hidden protection rule, required deployment, or push restriction)"
+	)
+	missing := func(name string) string { return "check: '" + name + "' MISSING (required, never reported)" }
+	unreadable := &api.GraphQLError{Errors: []api.GraphQLErrorItem{{
+		Type: "FORBIDDEN", Path: []interface{}{"repository", "pullRequest", "baseRef", "rules"},
+	}}}
+
+	if want := "... on RequiredStatusChecksParameters { requiredStatusChecks { context } }"; !strings.Contains(prCoreQuery, want) {
+		t.Errorf("the core query lacks %q", want)
+	}
+
+	// The rollup holds one check, a green ci.
+	cases := map[string]struct {
+		protection, rules string
+		err               error
+		want              []string
+	}{
+		"required by a ruleset":                  {noProtection, oneRuleset, nil, []string{missing("gate")}},
+		"required by two rulesets":               {noProtection, twoRulesets, nil, []string{missing("gate"), missing("history")}},
+		"required by protection and by rulesets": {protection, twoRulesets, nil, []string{missing("gate"), missing("history"), missing("lint")}},
+		"rules unreadable":                       {noProtection, `null`, unreadable, []string{hidden}},
+		"rules unreadable beside protection":     {protection, `null`, unreadable, []string{missing("gate"), missing("lint")}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			body := `{"repository":{"pullRequest":{
+				"id":"PR_x","number":1,"state":"OPEN","headRefOid":"abc",
+				"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","baseRefName":"main",
+				"baseRef":{"compare":{"behindBy":0},"branchProtectionRule":` + tc.protection + `,"rules":` + tc.rules + `},
+				"reviewThreads":{"totalCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]},
+				"statusCheckRollup":{"state":"SUCCESS","contexts":{
+					"totalCount":1,"pageInfo":{"hasNextPage":false},
+					"nodes":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS",
+						"isRequired":true}]}}}}}`
+			d := &fakeDoer{t: t, responses: []fakeResp{{body: body, err: tc.err}}}
+			in, err := PR(ctxTest(), d, noSleep, "o", "r", 1, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := synth.Synthesize(in)
+			if !slices.Equal(got.Blockers, tc.want) {
+				t.Errorf("blockers = %q, want %q", got.Blockers, tc.want)
+			}
+			if len(got.Degraded) != 0 {
+				t.Errorf("degraded = %q, want none: a mergeable PR would exit 3", got.Degraded)
+			}
+		})
+	}
+}
+
 // runFields is what tells an older run from the newest one.
 const runFields = "workflowRun { databaseId event workflow { databaseId } }"
 

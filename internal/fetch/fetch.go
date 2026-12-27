@@ -87,6 +87,13 @@ query PRState($owner: String!, $name: String!, $number: Int!, $headRef: String!)
           requiresConversationResolution
           requiredStatusCheckContexts
         }
+        rules(first: 100) {
+          nodes {
+            parameters {
+              ... on RequiredStatusChecksParameters { requiredStatusChecks { context } }
+            }
+          }
+        }
       }
       statusCheckRollup {
         state
@@ -228,6 +235,17 @@ type prNode struct {
 			RequiresConversationResolution bool     `json:"requiresConversationResolution"`
 			RequiredStatusCheckContexts    []string `json:"requiredStatusCheckContexts"`
 		} `json:"branchProtectionRule"`
+		// Rules holds what the active rulesets ask of the branch. GitHub shows it to
+		// any reader, and branchProtectionRule to an admin only.
+		Rules struct {
+			Nodes []struct {
+				Parameters struct {
+					RequiredStatusChecks []struct {
+						Context string `json:"context"`
+					} `json:"requiredStatusChecks"`
+				} `json:"parameters"`
+			} `json:"nodes"`
+		} `json:"rules"`
 	} `json:"baseRef"`
 	StatusCheckRollup *rollup `json:"statusCheckRollup"`
 }
@@ -367,6 +385,11 @@ func normalize(pr *prNode, repo string) synth.Input {
 		if bpr := pr.BaseRef.BranchProtectionRule; bpr != nil {
 			in.ConvResolution = bpr.RequiresConversationResolution
 			in.MissingRequired = bpr.RequiredStatusCheckContexts // filtered in synth against the rollup
+		}
+		for _, rule := range pr.BaseRef.Rules.Nodes {
+			for _, check := range rule.Parameters.RequiredStatusChecks {
+				in.MissingRequired = append(in.MissingRequired, check.Context)
+			}
 		}
 	}
 	if ru := pr.StatusCheckRollup; ru != nil {

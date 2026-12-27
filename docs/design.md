@@ -23,7 +23,7 @@ Where proposals A (api-correctness), B (agent-ux), C (robustness) conflicted:
 | D11 | `--mine` phase 2 | `node(id:)` aliases with `isRequired(pullRequestId:)`, only for PRs needing check detail (C) | C live-verified the node(id) pattern; all-green boards cost 1 request; server-issued IDs avoid any injection concern |
 | D12 | hard-failure exits | 3 = auth/permission (incl. masked NOT_FOUND, degraded-green); 4 = transient/execution; 64 = usage (C's split + B's degraded-green rule) | retrying later is meaningful for 4, pointless for 3; C verified NOT_FOUND masks private-vs-missing |
 | D13 | `ACTION_REQUIRED` | its own blocker text (`needs manual approval`), not lumped into FAILING (C) | cifail can't fix a workflow-approval gate; wrong handoff wastes an agent turn |
-| D14 | `EXPECTED` StatusContext | pending[] (wait), not blocker (A+B majority) | it can still start; the never-reported case is covered by the BPR `MISSING` enrichment and the residual blocker |
+| D14 | `EXPECTED` StatusContext | pending[] (wait), not blocker (A+B majority) | it can still start; the never-reported case is covered by the `MISSING` row (§2.2) and the residual blocker |
 | D15 | pagination caps | contexts 4×100=400; threads 5×100=500 | majority values; `totalCount` keeps the truncated thread count honest (the `checkRunCountsByState`/`statusContextCountsByState` aggregates this row once named were not implemented — deviation #5) |
 | D16 | cobra | no — stdlib `flag` | unanimous |
 | D17 | check-count gauge | keep B's `checks` object (single-PR only) | ~50 B buys visible 3/4→4/4 progress without names; sourced free from aggregates |
@@ -106,7 +106,7 @@ check: '<name>' FAILING                                    (no run id, no url)
 check: '<name>' TIMED_OUT|CANCELLED|STARTUP_FAILURE -> …   (conclusion spelled out when ≠ FAILURE)
 check: '<name>' ACTION_REQUIRED (needs manual approval)
 check: '<name>' STALE -> re-run after push
-check: '<name>' MISSING (required, never reported)         (BPR enrichment only)
+check: '<name>' MISSING (required, never reported)         (required by branch protection or a ruleset; never in --mine)
 conflict: merge conflicts with <base>
 behind: <N> commits behind <base> -> gh pr update-branch <N> -R <o/r>   (action only if viewerCanUpdateBranch)
 behind: out of date with <base>                             (compare failed; degraded note added)
@@ -186,7 +186,7 @@ Pure function `synth.Synthesize(Facts) Verdict`. Evaluation: **terminal gate →
 | optional context failing | any failure state | non_blocking `check: '<n>' FAILING (optional) -> …` (cap 5, then aggregate) |
 | optional contexts pending | any | non_blocking `<k> optional checks pending` (one aggregate entry) |
 | `statusCheckRollup==null` | | `ci:"NONE"`; no check rows (verified: cli/cli#13781) |
-| BPR visible: names in `requiredStatusCheckContexts` absent from the rollup's newest runs | | blocker `check: '<n>' MISSING (required, never reported)` — the fork-PR never-started case (observed shape: cli/cli#13787/#13665: BLOCKED, all-green or zero required contexts) |
+| names that the base branch requires, absent from the rollup's newest runs | `requiredStatusCheckContexts` (BPR visible) or a ruleset (`rules`) lists them; `mergeStateStatus` is `BLOCKED` or null | blocker `check: '<n>' MISSING (required, never reported)` — the fork-PR never-started case (observed shape: cli/cli#13787/#13665: BLOCKED, all-green or zero required contexts) |
 | `mergeable==CONFLICTING` | | blocker `conflict: merge conflicts with <base>` |
 | `mergeStateStatus==BEHIND` | compare succeeded | blocker `behind: <N> commits behind <base>` (+ update-branch action iff `viewerCanUpdateBranch`) |
 | | compare failed | blocker `behind: out of date with <base>` + `degraded:["behind"]` |
@@ -195,7 +195,9 @@ Pure function `synth.Synthesize(Facts) Verdict`. Evaluation: **terminal gate →
 | | otherwise | count-only in `unresolved_threads` |
 | `locked==true` (OPEN) | | nothing — locking does not block merge |
 
-Dedup: (a) DIRTY/CONFLICTING emit one conflict blocker; (b) queue membership suppresses `behind`; (c) `MISSING` never duplicates a name already reported as EXPECTED/pending.
+Dedup: (a) DIRTY/CONFLICTING emit one conflict blocker; (b) queue membership suppresses `behind`; (c) `MISSING` never duplicates a name already reported as EXPECTED/pending, and prints a name once when BPR and a ruleset, or two rulesets, require it.
+
+**A missing check is not "ready to enqueue".** In a repository with a merge queue, a PR that lacks a required check and a PR that only has to be queued both read `BLOCKED` with every reported required check green. The `MISSING` row tells them apart (§2.3, `BLOCKED`). primer/react requires 11 checks by a ruleset. On 2026-12-27, 8 of the 25 approved open PRs that a search returned lacked between 3 and 11 of them ([#8842](https://github.com/primer/react/pull/8842) lacked 3), and each of the 25 merged PRs that a search returned held all 11.
 
 **Which checks count.** The rollup keeps every workflow run of the head commit. A second run on one commit is ordinary: a label, an edited title or a review starts one. Of the runs that one event started of one workflow, only the newest counts, and prq reads none of the checks of the older ones. `current` in `internal/synth` does this before any row above. It follows GitHub, whose `mergeStateStatus` was read on 2026-12-23 on pull requests in glyph-livefire that were closed without merging. The older check was red in each row but the last:
 
@@ -237,7 +239,8 @@ go-gh populates the response struct **before** returning `*GraphQLError` (source
 - `mergeStateStatus`/`mergeable` null → `degraded:["merge_state"]`, synthesize from components only.
 - `annotations` errored, on any page of contexts → left out, and no token: a token would turn a mergeable PR into exit 3 for the loss of an explanation.
 - Pagination caps hit → `degraded:["checks_truncated"|"threads_truncated"]` + non_blocking notice; `ci`/`checks` stay exact via aggregates and `totalCount`; `unresolved_threads` becomes a lower bound.
-- BPR null (the normal non-admin case — verified) is **not** degradation; enrichment rows simply don't fire.
+- BPR null (the normal non-admin case — verified) is **not** degradation; the rows that need it simply don't fire.
+- `rules` errored → no token, and a check that only a ruleset requires gets no `MISSING` row. If nothing else blocks the PR, the residual blocker (§2.3) stands.
 
 Degradation changes the exit code only when it undermines a green/wait verdict (§4.3).
 
@@ -266,6 +269,9 @@ query PRState($owner:String!,$name:String!,$number:Int!,$headRef:String!) {
         branchProtectionRule {
           requiresConversationResolution requiredStatusCheckContexts
         }
+        rules(first:100) { nodes { parameters {
+          ... on RequiredStatusChecksParameters { requiredStatusChecks { context } }
+        } } }
       }
       statusCheckRollup {
         state
@@ -292,7 +298,7 @@ query PRState($owner:String!,$name:String!,$number:Int!,$headRef:String!) {
 }
 ```
 
-Verified load-bearing facts: `PullRequest.statusCheckRollup` exists directly (no `commits(last:1)` hop); `isRequired` **requires** `pullRequestId` or `pullRequestNumber` even PR-rooted (error: "A pull request ID or pull request number is required", node nulled, partial data delivered); `mergeStateStatus` needs no preview header; `branchProtectionRule` returns silently-null for non-admins; `contexts(first:101)` → `EXCESSIVE_PAGINATION` **and nulls the rollup subtree** — never over-ask. The codeowner suffix is derived from `reviewRequests[].asCodeOwner`, not `requiresCodeOwnerReviews`; fields the synthesizer never reads (`locked`, `isCrossRepository`, `isInMergeQueue`, `aheadBy`, `requiresStrictStatusChecks`, and the per-state count aggregates) are deliberately not selected — the query above is exactly what ships.
+Verified load-bearing facts: `PullRequest.statusCheckRollup` exists directly (no `commits(last:1)` hop); `isRequired` **requires** `pullRequestId` or `pullRequestNumber` even PR-rooted (error: "A pull request ID or pull request number is required", node nulled, partial data delivered); `mergeStateStatus` needs no preview header; `branchProtectionRule` returns silently-null for non-admins; `rules`, the rules of the active rulesets that apply to the branch, needs no admin right (read on primer/react with permission `READ`) and adds no rate-limit cost (1 with it and without it, on five PRs; both measured 2026-12-27); `contexts(first:101)` → `EXCESSIVE_PAGINATION` **and nulls the rollup subtree** — never over-ask. The codeowner suffix is derived from `reviewRequests[].asCodeOwner`, not `requiresCodeOwnerReviews`; fields the synthesizer never reads (`locked`, `isCrossRepository`, `isInMergeQueue`, `aheadBy`, `requiresStrictStatusChecks`, and the per-state count aggregates) are deliberately not selected — the query above is exactly what ships.
 
 The reason of a red check comes from its annotations and not from a comment that a bot writes on the pull request. The annotations sit under the check that the query already reads, so they need no request of their own: on akira-toriyama/facet#540, with 17 checks, the rate-limit cost is 1 with `annotations(first:50)` and without it (measured 2026-12-23). The page is 50 because a job can write ten warnings before the error that gives its reason: a check of akira-toriyama/glyph-livefire#240 holds ten. A comment is a separate field with a long Markdown body, and prq would have to know which bot wrote it and how it is laid out.
 
@@ -454,7 +460,7 @@ Test seams (both used):
 | 1 | clean PR | synthetic | exact stdout, `blockers:[]`, exit 0, ≤140 B |
 | 2 | review + failing required + behind + threads | synthetic busy | 4 blockers in precedence order, exact cifail string, len ≤ 1024 |
 | 3 | checkless draft (`statusCheckRollup:null`) | live #13781 capture | `ci:"NONE"`, `draft:true`, review blocker only |
-| 4 | BLOCKED with all-green / zero required contexts | live #13665/#13787 captures | residual `blocked:` blocker; with BPR fixture → `MISSING` blockers instead |
+| 4 | BLOCKED with all-green / zero required contexts | live #13665/#13787 captures | residual `blocked:` blocker; with BPR or ruleset fixture → `MISSING` blockers instead |
 | 5 | app check with null `workflowRun` | mutated #13665 | detailsUrl fallback form |
 | 6 | merged PR | live #13786 capture | MERGED, `final:true`, exit 0, **zero retry requests** despite UNKNOWN |
 | 7 | closed PR w/ stale BLOCKED | live #13782 capture | CLOSED, exit 1, stale merge_state ignored |
