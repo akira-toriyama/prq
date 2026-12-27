@@ -6,9 +6,9 @@
   # — a source build has no release number, so there is nothing to go stale (the
   # commit is stamped from the flake's own git rev instead).
   #
-  # vendorHash pins the vendored go modules; when go.mod/go.sum change, set it
-  # back to pkgs.lib.fakeHash, run `nix build`, and paste the hash nix prints
-  # ("got: sha256-...").
+  # vendorHash pins the vendored go modules; when go.mod/go.sum change, run
+  # `sh scripts/repin-vendorhash.sh` (the hub's fleet-repin runs it on
+  # dependabot branches).
   description = "One-call PR state synthesis for AI coding agents — why is this PR blocked?";
 
   inputs = {
