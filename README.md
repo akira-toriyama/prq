@@ -104,7 +104,7 @@ verified against the live GitHub GraphQL schema.
 ## Development
 
 ```sh
-sh scripts/check.sh         # module hygiene, build, vet, go test -race, golangci-lint, govulncheck, smoke
+sh scripts/check.sh         # module hygiene, vendorHash stamps, build, vet, go test -race, golangci-lint, govulncheck, smoke
 go build -o prq ./cmd/prq   # local binary
 ```
 
