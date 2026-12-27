@@ -6,6 +6,7 @@ package fetch
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/akira-toriyama/prq/internal/gh"
@@ -86,6 +87,13 @@ query PRState($owner: String!, $name: String!, $number: Int!, $headRef: String!)
         branchProtectionRule {
           requiresConversationResolution
           requiredStatusCheckContexts
+        }
+        rules(first: 100) {
+          nodes {
+            parameters {
+              ... on RequiredStatusChecksParameters { requiredStatusChecks { context } }
+            }
+          }
         }
       }
       statusCheckRollup {
@@ -228,6 +236,17 @@ type prNode struct {
 			RequiresConversationResolution bool     `json:"requiresConversationResolution"`
 			RequiredStatusCheckContexts    []string `json:"requiredStatusCheckContexts"`
 		} `json:"branchProtectionRule"`
+		// Rules holds what the active rulesets ask of the branch. GitHub shows it to
+		// any reader, and branchProtectionRule to an admin only.
+		Rules struct {
+			Nodes []struct {
+				Parameters struct {
+					RequiredStatusChecks []struct {
+						Context string `json:"context"`
+					} `json:"requiredStatusChecks"`
+				} `json:"parameters"`
+			} `json:"nodes"`
+		} `json:"rules"`
 	} `json:"baseRef"`
 	StatusCheckRollup *rollup `json:"statusCheckRollup"`
 }
@@ -290,6 +309,11 @@ func PR(ctx context.Context, c gh.Doer, sleep SleepFunc, owner, name string, num
 		}
 	}
 	paginate(ctx, c, vars, pr, &in)
+	// A check that looks absent from a list prq could not read to its end may have
+	// reported.
+	if slices.Contains(in.Degraded, "checks") || slices.Contains(in.Degraded, "checks_truncated") {
+		in.MissingRequired = nil
+	}
 	return in, nil
 }
 
@@ -367,6 +391,11 @@ func normalize(pr *prNode, repo string) synth.Input {
 		if bpr := pr.BaseRef.BranchProtectionRule; bpr != nil {
 			in.ConvResolution = bpr.RequiresConversationResolution
 			in.MissingRequired = bpr.RequiredStatusCheckContexts // filtered in synth against the rollup
+		}
+		for _, rule := range pr.BaseRef.Rules.Nodes {
+			for _, check := range rule.Parameters.RequiredStatusChecks {
+				in.MissingRequired = append(in.MissingRequired, check.Context)
+			}
 		}
 	}
 	if ru := pr.StatusCheckRollup; ru != nil {

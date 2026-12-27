@@ -102,8 +102,9 @@ type Input struct {
 	// multi pass) or errored; synthesis then over-blocks rather than
 	// false-greens (§2.4).
 	RequiredKnown bool
-	// MissingRequired lists BPR requiredStatusCheckContexts absent from the
-	// rollup (the fork-PR never-started case).
+	// MissingRequired lists the contexts that the base branch requires, by branch
+	// protection (BPR) or by a ruleset. It can name one twice, and contexts that did
+	// report: decompose filters it.
 	MissingRequired []string
 	// ConvResolution is BPR requiresConversationResolution (false when BPR
 	// is unreadable — the normal non-admin case).
@@ -315,18 +316,30 @@ func decompose(r *Report, in Input) (blockers, pending []entry) {
 		r.Checks = &c
 	}
 
-	// BPR enrichment: required contexts that never reported — the fork-PR
-	// never-started case (§2.2). Only meaningful while GitHub says BLOCKED
-	// (or said nothing at all — the degraded merge_state case synthesizes
-	// from components, §2.4); firing it under a greener verdict GitHub
-	// already computed would override it. Dedup against rollup names.
+	// Required contexts absent from the rollup (§2.2). Only meaningful while GitHub
+	// says BLOCKED (or said nothing at all — the degraded merge_state case
+	// synthesizes from components, §2.4); firing it under a greener verdict GitHub
+	// already computed would override it. Dedup against rollup names, and against
+	// the list itself.
 	if in.MergeState == "BLOCKED" || in.MergeState == "" {
 		seen := map[string]bool{}
+		unfinished := false
 		for _, c := range in.Contexts {
 			seen[c.Name] = true
+			_, waiting := classify(c)
+			unfinished = unfinished || waiting
 		}
 		for _, name := range in.MissingRequired {
-			if !seen[name] {
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			// GitHub lists a job that waits for another (`needs`) only once that one has
+			// ended, so while a check is unfinished an absent one may still come.
+			if unfinished {
+				pending = append(pending, entry{prec: precCheck, key: name,
+					text: fmt.Sprintf("check: '%s' NOT_REPORTED (required, other checks unfinished)", name)})
+			} else {
 				blockers = append(blockers, entry{prec: precCheck, key: name,
 					text: fmt.Sprintf("check: '%s' MISSING (required, never reported)", name)})
 			}
