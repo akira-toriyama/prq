@@ -52,7 +52,7 @@ One JSON object, one line, `\n`-terminated, UTF-8, no ANSI, stdout only. Field o
 | 4 | `head` | 40-hex SHA | always | `headRefOid`: the commit that the checks and `annotations` are about. Not in the fp (D7) |
 | 5 | `fp` | 16 lowercase hex | always | fingerprint (§1.4) |
 | 6 | `blockers` | []string | **always, even `[]`** | needs action; grammar §1.3; cap 8, then `"+N more"` |
-| 7 | `pending` | []string | omit if empty | blocks merge but resolves on its own (required checks running, mergeable computing); cap 8 + `"+N more"` |
+| 7 | `pending` | []string | omit if empty | blocks merge but resolves on its own (required checks running or not reported yet, mergeable computing); cap 8 + `"+N more"` |
 | 8 | `non_blocking` | []string | omit if empty | advisory, excluded from fp: optional failing checks (with cifail handoff), `"<k> optional checks pending"` aggregate, hooks note, truncation notices; cap 5 |
 | 9 | `annotations` | []string | omit if empty | what the failing checks of `blockers` and `non_blocking` say about themselves: read them first when a check is red. Excluded from fp; grammar and selection §1.3; cap 5, then `"+N more"` |
 | 10 | `checks` | object | omit if no checks | ints `req_ok,req_fail,req_run,opt_fail,opt_run`, each omitted when 0; sourced from the walked contexts only (≤400; the count aggregates originally planned were not implemented — deviation #5) |
@@ -106,7 +106,7 @@ check: '<name>' FAILING                                    (no run id, no url)
 check: '<name>' TIMED_OUT|CANCELLED|STARTUP_FAILURE -> …   (conclusion spelled out when ≠ FAILURE)
 check: '<name>' ACTION_REQUIRED (needs manual approval)
 check: '<name>' STALE -> re-run after push
-check: '<name>' MISSING (required, never reported)         (required by branch protection or a ruleset; never in --mine)
+check: '<name>' MISSING (required, never reported)         (required by branch protection or a ruleset, and no check is unfinished; never in --mine)
 conflict: merge conflicts with <base>
 behind: <N> commits behind <base> -> gh pr update-branch <N> -R <o/r>   (action only if viewerCanUpdateBranch)
 behind: out of date with <base>                             (compare failed; degraded note added)
@@ -115,7 +115,7 @@ queue: entry UNMERGEABLE (will be ejected)
 blocked: cause not visible to this token (hidden protection rule, required deployment, or push restriction; <K> unresolved threads)
 ```
 
-pending[] vocabulary: `check: '<name>' RUNNING`, `check: '<name>' PENDING`, `check: '<name>' EXPECTED`, `checks: <N> required running` (collapse when >3), `queue: position <N> <STATE> (~<X>m)`, `mergeable: still computing (retry budget exhausted)`.
+pending[] vocabulary: `check: '<name>' RUNNING`, `check: '<name>' PENDING`, `check: '<name>' EXPECTED`, `check: '<name>' NOT_REPORTED (required, other checks unfinished)` (never in --mine), `checks: <N> required running` (collapse when >3), `queue: position <N> <STATE> (~<X>m)`, `mergeable: still computing (retry budget exhausted)`.
 
 non_blocking[] vocabulary: `check: '<name>' FAILING (optional) -> …`, `<k> optional checks pending`, `hooks: pre-receive hooks run on merge`, `queue: ready to enqueue (merge queue enabled)`, and the generic overflow fold `+<n> more` (one cap over the whole list — since non_blocking mixes check lines with the hooks/queue/pending entries, the fold is not check-specific).
 
@@ -186,7 +186,8 @@ Pure function `synth.Synthesize(Facts) Verdict`. Evaluation: **terminal gate →
 | optional context failing | any failure state | non_blocking `check: '<n>' FAILING (optional) -> …` (cap 5, then aggregate) |
 | optional contexts pending | any | non_blocking `<k> optional checks pending` (one aggregate entry) |
 | `statusCheckRollup==null` | | `ci:"NONE"`; no check rows (verified: cli/cli#13781) |
-| names that the base branch requires, absent from the rollup's newest runs | `requiredStatusCheckContexts` (BPR visible) or a ruleset (`rules`) lists them; `mergeStateStatus` is `BLOCKED` or null | blocker `check: '<n>' MISSING (required, never reported)` — the fork-PR never-started case (observed shape: cli/cli#13787/#13665: BLOCKED, all-green or zero required contexts) |
+| names that the base branch requires, absent from the rollup's newest runs | `requiredStatusCheckContexts` (BPR visible) or a ruleset (`rules`) lists them; `mergeStateStatus` is `BLOCKED` or null; no check that counts is unfinished | blocker `check: '<n>' MISSING (required, never reported)` — the fork-PR never-started case (observed shape: cli/cli#13787/#13665: BLOCKED, all-green or zero required contexts) |
+| | the same, while a check that counts, required or optional, is unfinished | pending `check: '<n>' NOT_REPORTED (required, other checks unfinished)` |
 | `mergeable==CONFLICTING` | | blocker `conflict: merge conflicts with <base>` |
 | `mergeStateStatus==BEHIND` | compare succeeded | blocker `behind: <N> commits behind <base>` (+ update-branch action iff `viewerCanUpdateBranch`) |
 | | compare failed | blocker `behind: out of date with <base>` + `degraded:["behind"]` |
@@ -195,9 +196,11 @@ Pure function `synth.Synthesize(Facts) Verdict`. Evaluation: **terminal gate →
 | | otherwise | count-only in `unresolved_threads` |
 | `locked==true` (OPEN) | | nothing — locking does not block merge |
 
-Dedup: (a) DIRTY/CONFLICTING emit one conflict blocker; (b) queue membership suppresses `behind`; (c) `MISSING` never duplicates a name already reported as EXPECTED/pending, and prints a name once when BPR and a ruleset, or two rulesets, require it.
+Dedup: (a) DIRTY/CONFLICTING emit one conflict blocker; (b) queue membership suppresses `behind`; (c) `MISSING` and `NOT_REPORTED` never duplicate a name already reported as EXPECTED/pending, and print a name once when BPR and a ruleset, or two rulesets, require it.
 
 **A missing check is not "ready to enqueue".** In a repository with a merge queue, a PR that lacks a required check and a PR that only has to be queued both read `BLOCKED` with every reported required check green. The `MISSING` row tells them apart (§2.3, `BLOCKED`). primer/react requires 11 checks by a ruleset. On 2026-12-27, 8 of the 25 approved open PRs that a search returned lacked between 3 and 11 of them ([#8842](https://github.com/primer/react/pull/8842) lacked 3), and each of the 25 merged PRs that a search returned held all 11.
+
+**An absent check waits while another is unfinished.** GitHub adds a job that waits for others (`needs`) to the rollup only when those have ended. In five `ci.yml` runs of akira-toriyama/dotfiles, the required `ci-gate` was created in the second in which the last job before it ended, 2 to 18 minutes after the first job (read on 2026-12-27). So while any check is unfinished, an absent one gets the `NOT_REPORTED` row and exit 2, and once none is, the `MISSING` row and exit 1. An empty rollup holds no unfinished check, so it gives `MISSING`. Right after a push that is too early, but prq cannot tell that moment from a PR on which no workflow starts, and exit 2 would keep a loop waiting there for good: the rollup of [cli/cli#13781](https://github.com/cli/cli/pull/13781) was still empty five months after its last commit.
 
 **Which checks count.** The rollup keeps every workflow run of the head commit. A second run on one commit is ordinary: a label, an edited title or a review starts one. Of the runs that one event started of one workflow, only the newest counts, and prq reads none of the checks of the older ones. `current` in `internal/synth` does this before any row above. It follows GitHub, whose `mergeStateStatus` was read on 2026-12-23 on pull requests in glyph-livefire that were closed without merging. The older check was red in each row but the last:
 
@@ -239,9 +242,9 @@ go-gh populates the response struct **before** returning `*GraphQLError` (source
 - `mergeStateStatus`/`mergeable` null → `degraded:["merge_state"]`, synthesize from components only.
 - `annotations` errored, on any page of contexts → left out, and no token: a token would turn a mergeable PR into exit 3 for the loss of an explanation.
 - Pagination caps hit → `degraded:["checks_truncated"|"threads_truncated"]` + non_blocking notice; `ci`/`checks` stay exact via aggregates and `totalCount`; `unresolved_threads` becomes a lower bound.
-- `statusCheckRollup` errored, or its pages were cut off (`degraded` holds `checks` or `checks_truncated`) → no `MISSING` row: a required check may have reported on the part that prq did not read.
+- `statusCheckRollup` errored, or its pages were cut off (`degraded` holds `checks` or `checks_truncated`) → no `MISSING` or `NOT_REPORTED` row: a required check may have reported on the part that prq did not read.
 - BPR null (the normal non-admin case — verified) is **not** degradation; the rows that need it simply don't fire.
-- `rules` errored → no token, and a check that only a ruleset requires gets no `MISSING` row. If nothing else blocks the PR, the residual blocker (§2.3) stands.
+- `rules` errored → no token, and a check that only a ruleset requires gets no `MISSING` or `NOT_REPORTED` row. If nothing else blocks the PR, the residual blocker (§2.3) stands.
 
 Degradation changes the exit code only when it undermines a green/wait verdict (§4.3).
 

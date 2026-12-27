@@ -348,6 +348,63 @@ func TestDecisionTable(t *testing.T) {
 			},
 		},
 		{
+			name: "a missing required context waits for an unfinished required check",
+			in: func() Input {
+				i := open()
+				i.MergeState = "BLOCKED"
+				i.MissingRequired = []string{"gate", "build", "gate"}
+				i.Contexts = []Context{{Kind: "check", Name: "build", Status: "IN_PROGRESS", Required: true}}
+				return i
+			},
+			state: StatePending,
+			pending: []string{
+				"check: 'build' RUNNING",
+				"check: 'gate' NOT_REPORTED (required, other checks unfinished)",
+			},
+		},
+		{
+			name: "a missing required context waits for an unfinished optional check",
+			in: func() Input {
+				i := open()
+				i.MergeState = "BLOCKED"
+				i.MissingRequired = []string{"gate"}
+				i.Contexts = []Context{{Kind: "status", Name: "matrix", Conclusion: "PENDING"}}
+				return i
+			},
+			state:    StatePending,
+			pending:  []string{"check: 'gate' NOT_REPORTED (required, other checks unfinished)"},
+			nonBlock: []string{"1 optional checks pending"},
+		},
+		{
+			name: "a red check blocks while a missing required context waits",
+			in: func() Input {
+				i := open()
+				i.MergeState = "BLOCKED"
+				i.MissingRequired = []string{"gate"}
+				i.Contexts = []Context{reqFail("lint", 1), {Kind: "check", Name: "matrix", Status: "QUEUED"}}
+				return i
+			},
+			state:    StateBlocked,
+			blockers: []string{"check: 'lint' FAILING -> cifail --run 1 -R o/r"},
+			pending:  []string{"check: 'gate' NOT_REPORTED (required, other checks unfinished)"},
+			nonBlock: []string{"1 optional checks pending"},
+		},
+		{
+			name: "a missing required context does not wait for a replaced run",
+			in: func() Input {
+				i := open()
+				i.MergeState = "BLOCKED"
+				i.MissingRequired = []string{"gate"}
+				i.Contexts = []Context{
+					{Kind: "check", Name: "build", Status: "IN_PROGRESS", RunID: 1, WorkflowID: 7, Event: "pull_request"},
+					{Kind: "check", Name: "build", Status: "COMPLETED", Conclusion: "SUCCESS", RunID: 2, WorkflowID: 7, Event: "pull_request"},
+				}
+				return i
+			},
+			state:    StateBlocked,
+			blockers: []string{"check: 'gate' MISSING (required, never reported)"},
+		},
+		{
 			name: "missing required does not override a CLEAN verdict",
 			in: func() Input {
 				i := open()
@@ -779,6 +836,20 @@ func TestReviewFixes(t *testing.T) {
 		}
 		if r1.FP != Synthesize(mk("d", "c", "b", "a")).FP {
 			t.Error("fp depends on running-check order")
+		}
+	})
+	t.Run("a missing required check that starts does not wake a loop", func(t *testing.T) {
+		i := open()
+		i.MergeState = "BLOCKED"
+		i.MissingRequired = []string{"gate"}
+		i.Contexts = []Context{{Kind: "check", Name: "matrix", Status: "IN_PROGRESS"}}
+		absent := Synthesize(i)
+		i.Contexts = []Context{
+			{Kind: "check", Name: "matrix", Status: "COMPLETED", Conclusion: "SUCCESS"},
+			{Kind: "check", Name: "gate", Status: "QUEUED", Required: true},
+		}
+		if started := Synthesize(i); absent.FP != started.FP {
+			t.Errorf("fp changed between %q and %q", absent.Pending, started.Pending)
 		}
 	})
 	t.Run("missing-required fires when merge state is unavailable", func(t *testing.T) {
