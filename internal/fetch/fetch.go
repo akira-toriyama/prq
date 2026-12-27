@@ -6,6 +6,7 @@ package fetch
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/akira-toriyama/prq/internal/gh"
@@ -308,6 +309,11 @@ func PR(ctx context.Context, c gh.Doer, sleep SleepFunc, owner, name string, num
 		}
 	}
 	paginate(ctx, c, vars, pr, &in)
+	// A check that looks absent from a list prq could not read to its end may have
+	// reported.
+	if slices.Contains(in.Degraded, "checks") || slices.Contains(in.Degraded, "checks_truncated") {
+		in.MissingRequired = nil
+	}
 	return in, nil
 }
 

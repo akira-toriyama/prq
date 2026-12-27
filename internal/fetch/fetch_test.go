@@ -274,6 +274,42 @@ func TestPRNamesTheRequiredChecksThatNeverReported(t *testing.T) {
 	}
 }
 
+// The required check reported, on a part of the list that prq could not read.
+func TestPRCallsNoCheckMissingFromAnIncompleteList(t *testing.T) {
+	core := func(rollup string) string {
+		return `{"repository":{"pullRequest":{
+			"id":"PR_x","number":1,"state":"OPEN","mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED",
+			"baseRef":{"rules":{"nodes":[{"parameters":{"requiredStatusChecks":[{"context":"gate"}]}}]}},
+			"reviewThreads":{"totalCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]},
+			"statusCheckRollup":` + rollup + `}}}`
+	}
+	forbidden := &api.GraphQLError{Errors: []api.GraphQLErrorItem{{
+		Type: "FORBIDDEN", Path: []interface{}{"repository", "pullRequest", "statusCheckRollup"},
+	}}}
+	cases := map[string]struct {
+		responses []fakeResp
+		degraded  string
+	}{
+		"no list":       {[]fakeResp{{body: core(`null`), err: forbidden}}, "checks"},
+		"a page failed": {[]fakeResp{{body: core(`{"contexts":{"pageInfo":{"hasNextPage":true,"endCursor":"C"},"nodes":[]}}`)}, {body: `{}`, err: forbidden}}, "checks_truncated"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			in, err := PR(ctxTest(), &fakeDoer{t: t, responses: tc.responses}, noSleep, "o", "r", 1, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := synth.Synthesize(in)
+			if len(got.Blockers) != 1 || strings.Contains(got.Blockers[0], "MISSING") {
+				t.Errorf("blockers = %q, want only the one for a hidden cause", got.Blockers)
+			}
+			if !slices.Equal(got.Degraded, []string{tc.degraded}) {
+				t.Errorf("degraded = %q, want %q", got.Degraded, tc.degraded)
+			}
+		})
+	}
+}
+
 // runFields is what tells an older run from the newest one.
 const runFields = "workflowRun { databaseId event workflow { databaseId } }"
 

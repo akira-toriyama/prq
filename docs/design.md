@@ -239,6 +239,7 @@ go-gh populates the response struct **before** returning `*GraphQLError` (source
 - `mergeStateStatus`/`mergeable` null → `degraded:["merge_state"]`, synthesize from components only.
 - `annotations` errored, on any page of contexts → left out, and no token: a token would turn a mergeable PR into exit 3 for the loss of an explanation.
 - Pagination caps hit → `degraded:["checks_truncated"|"threads_truncated"]` + non_blocking notice; `ci`/`checks` stay exact via aggregates and `totalCount`; `unresolved_threads` becomes a lower bound.
+- `statusCheckRollup` errored, or its pages were cut off (`degraded` holds `checks` or `checks_truncated`) → no `MISSING` row: a required check may have reported on the part that prq did not read.
 - BPR null (the normal non-admin case — verified) is **not** degradation; the rows that need it simply don't fire.
 - `rules` errored → no token, and a check that only a ruleset requires gets no `MISSING` row. If nothing else blocks the PR, the residual blocker (§2.3) stands.
 
