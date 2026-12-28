@@ -12,7 +12,7 @@ prq は、pull request が merge できるか、できないなら何が止め�
   変換。通信は `gh.Doer`、待ちは `SleepFunc` として受け取る。
 - `internal/gh` — GraphQL の client（認証は `gh` CLI のもの）と、失敗の exit 3 と 4 への分類。
 - `internal/synth` — `Input` から判定の `Report` を作る。純粋で、標準ライブラリだけを使う。
-- `internal/version` — build の版（ldflags で注入し、無ければ VCS の stamp）。
+- `internal/version` — build の版（ldflags で注入し、無ければ Go が binary に埋めた module の版か VCS の stamp）。
 
 GitHub と通信するのは `internal/gh` だけ、git を読むのは `cmd/prq/main.go` だけ。層の契約の正本は、各 package の冒頭の
 doc comment。
@@ -39,5 +39,8 @@ major を上げるときにだけ変えるものの一覧は、README の「Comp
   `glyph lint --range origin/main..HEAD` をかける。
 - hub の `.github` repo の fleet-sync が配るファイルは編集しない。次の実行で上書きされる。一覧は
   [fleet-sync.yml](https://github.com/akira-toriyama/.github/blob/main/.github/workflows/fleet-sync.yml) の `MANIFEST=`
-  の行にあり、ほかに `.github/dependabot.yml` も配る。workflow のうち `build.yml`・`govulncheck.yml`・`release.yml` は、
-  この repo のもの。
+  の行にあり、ほかに `.github/dependabot.yml` も配る。workflow のうち `build.yml`・`govulncheck.yml`・`release.yml`・
+  `update-tap.yml` は、この repo のもの。
+- release は、`main` への push のたびに `release.yml` が作り直す draft を公開すること。tag は、公開のときに GitHub が
+  作る。人間が承認するまで公開しない。確かめ方と公開の手順の正本は、hub の
+  [docs/go-release.md](https://github.com/akira-toriyama/.github/blob/main/docs/go-release.md)。
