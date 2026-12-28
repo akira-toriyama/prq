@@ -59,7 +59,7 @@ One JSON object, one line, `\n`-terminated, UTF-8, no ANSI, stdout only. Field o
 | 11 | `unresolved_threads` | int | omit when 0 **and** not degraded | client-side count of `isResolved==false` |
 | 12 | `behind_by` | int | omit when 0 or unobtainable | from `baseRef.compare` (D2) |
 | 13 | `ci` | string | omit when no rollup and state not BLOCKED | raw `statusCheckRollup.state` verbatim; literal `"NONE"` when rollup is null (verified null happens: cli/cli#13781) |
-| 14 | `ci_note` | string | omit unless `ci` is `FAILURE` and no check that counts is red | one fixed sentence that says why `ci` is red: GitHub's total still counts runs that a newer run replaced (§2.2). Omitted when the check list was cut short (`degraded` holds `checks` or `checks_truncated`), because a red check may be on the part that prq did not read. Excluded from fp |
+| 14 | `ci_note` | string | omit unless `ci` is `FAILURE` and no check that counts is red | one fixed sentence that says why `ci` is red: GitHub's total still counts runs that a newer run replaced (§2.2). Omitted when the check list has a gap (`degraded` holds `checks`, `checks_truncated` or `required`: GitHub nulls a check whose `isRequired` errors), because a red check may be in the part that prq did not read. Excluded from fp |
 | 15 | `review` | enum | omit when null | raw `reviewDecision`: `APPROVED\|CHANGES_REQUESTED\|REVIEW_REQUIRED`; null = no review requirement (verified null happens) |
 | 16 | `mergeable` | enum | **omit when `MERGEABLE`** | `CONFLICTING` \| `UNKNOWN` only; absence == MERGEABLE |
 | 17 | `merge_state` | enum | omit when equal to `state` | raw `mergeStateStatus`, for transparency when the verdict diverges (e.g. state `CLEAN`, merge_state `HAS_HOOKS`) |

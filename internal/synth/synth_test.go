@@ -962,11 +962,13 @@ func TestCINoteOnlyWhereReplacedRunsAreAllThatIsRed(t *testing.T) {
 		"ci is not red":                    {"PENDING", []Context{replaced, check(2, "")}, "", ""},
 		"part of the checks was not read":  {"FAILURE", []Context{replaced, check(2, "SUCCESS")}, "checks_truncated", ""},
 		"the checks could not all be read": {"FAILURE", []Context{replaced, check(2, "SUCCESS")}, "checks", ""},
+		"required-ness was not read":       {"FAILURE", []Context{replaced, check(2, "SUCCESS")}, "required", ""},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			in := open()
 			in.RollupPresent, in.RollupState, in.Contexts = true, tc.rollup, tc.contexts
+			in.RequiredKnown = tc.degraded != "required"
 			if tc.degraded != "" {
 				in.Degraded = []string{tc.degraded}
 			}

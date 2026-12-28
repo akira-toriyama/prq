@@ -512,10 +512,10 @@ func current(contexts []Context) []Context {
 const replacedRunsNote = "no current check is red; GitHub's total still counts runs that a newer run replaced"
 
 // ciNote explains a red ci when the only red checks are of replaced runs, which the
-// report does not list (see current). A red check on a page prq could not read would
-// make the note false, so a list cut short gets none.
+// report does not list (see current). A red check prq could not read would make the note
+// false, so a list with a gap gets none. GitHub nulls a check whose isRequired errors.
 func ciNote(in Input) string {
-	if in.RollupState != "FAILURE" ||
+	if in.RollupState != "FAILURE" || !in.RequiredKnown ||
 		slices.Contains(in.Degraded, "checks") || slices.Contains(in.Degraded, "checks_truncated") {
 		return ""
 	}
