@@ -138,6 +138,41 @@ func TestRunRedGateGolden(t *testing.T) {
 	}
 }
 
+// The red run is an older one of the same workflow, so the pull request is CLEAN while
+// GitHub's own total still says FAILURE.
+func TestRunReplacedRedRunGolden(t *testing.T) {
+	body := `{"repository":{"pullRequest":{
+		"id":"PR_x","number":88,"state":"OPEN","headRefOid":"abc",
+		"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","baseRefName":"main",
+		"reviewThreads":{"totalCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]},
+		"statusCheckRollup":{"state":"FAILURE","contexts":{
+			"totalCount":2,"pageInfo":{"hasNextPage":false},
+			"nodes":[
+				{"__typename":"CheckRun","name":"verdict / verdict","status":"COMPLETED","conclusion":"CANCELLED",
+				 "isRequired":true,"checkSuite":{"workflowRun":{"databaseId":42,"event":"pull_request","workflow":{"databaseId":7}}},
+				 "annotations":{"nodes":[]}},
+				{"__typename":"CheckRun","name":"verdict / verdict","status":"COMPLETED","conclusion":"SUCCESS",
+				 "isRequired":true,"checkSuite":{"workflowRun":{"databaseId":43,"event":"pull_request","workflow":{"databaseId":7}}},
+				 "annotations":{"nodes":[]}}]}}}}}`
+	var stdout, stderr bytes.Buffer
+	d := testDeps(t, &fakeDoer{t: t, responses: []fakeResp{{body: body}}})
+
+	if code := run([]string{"88", "-R", "o/r"}, &stdout, &stderr, d); code != 0 {
+		t.Fatalf("exit = %d, want 0 (clean); stderr: %s", code, stderr.String())
+	}
+	var doc struct {
+		FP string `json:"fp"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"pr":"o/r#88","state":"CLEAN","head":"abc","fp":"` + doc.FP + `","blockers":[],"checks":{"req_ok":1},` +
+		`"ci":"FAILURE","ci_note":"no current check is red; GitHub's total still counts runs that a newer run replaced"}` + "\n"
+	if got := stdout.String(); got != want {
+		t.Errorf("stdout =\n%swant\n%s", got, want)
+	}
+}
+
 func TestRunDeterministicBytes(t *testing.T) {
 	out := func() string {
 		var stdout, stderr bytes.Buffer
