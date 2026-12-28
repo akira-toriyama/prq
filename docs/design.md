@@ -448,7 +448,8 @@ internal/fetch/          # query constants, typed response structs, pagination w
                          # builder (mine.go)
 internal/synth/          # PURE: Synthesize/Summarize(Input) Report — the §2 tables; zero I/O; also
                          # owns the wire Report struct, fp canonicalization + sha256, and the caps
-internal/version/        # build identity: ldflags-injected Version/Commit/Date, VCS-stamp fallback
+internal/version/        # build identity: ldflags-injected Version/Commit/Date, falling back to the
+                         # module version (go install) or the VCS stamps (a checkout)
 ```
 
 (`internal/output`'s job is split — synth owns the `Report` struct + fp, run.go owns `writeJSON`; `internal/run` is just `cmd/prq/run.go`.)

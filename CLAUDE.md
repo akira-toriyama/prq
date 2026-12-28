@@ -12,7 +12,7 @@ prq は、pull request が merge できるか、できないなら何が止め�
   変換。通信は `gh.Doer`、待ちは `SleepFunc` として受け取る。
 - `internal/gh` — GraphQL の client（認証は `gh` CLI のもの）と、失敗の exit 3 と 4 への分類。
 - `internal/synth` — `Input` から判定の `Report` を作る。純粋で、標準ライブラリだけを使う。
-- `internal/version` — build の版（ldflags で注入し、無ければ VCS の stamp）。
+- `internal/version` — build の版（ldflags で注入し、無ければ Go が binary に埋めた module の版か VCS の stamp）。
 
 GitHub と通信するのは `internal/gh` だけ、git を読むのは `cmd/prq/main.go` だけ。層の契約の正本は、各 package の冒頭の
 doc comment。
