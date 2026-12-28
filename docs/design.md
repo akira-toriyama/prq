@@ -59,12 +59,13 @@ One JSON object, one line, `\n`-terminated, UTF-8, no ANSI, stdout only. Field o
 | 11 | `unresolved_threads` | int | omit when 0 **and** not degraded | client-side count of `isResolved==false` |
 | 12 | `behind_by` | int | omit when 0 or unobtainable | from `baseRef.compare` (D2) |
 | 13 | `ci` | string | omit when no rollup and state not BLOCKED | raw `statusCheckRollup.state` verbatim; literal `"NONE"` when rollup is null (verified null happens: cli/cli#13781) |
-| 14 | `review` | enum | omit when null | raw `reviewDecision`: `APPROVED\|CHANGES_REQUESTED\|REVIEW_REQUIRED`; null = no review requirement (verified null happens) |
-| 15 | `mergeable` | enum | **omit when `MERGEABLE`** | `CONFLICTING` \| `UNKNOWN` only; absence == MERGEABLE |
-| 16 | `merge_state` | enum | omit when equal to `state` | raw `mergeStateStatus`, for transparency when the verdict diverges (e.g. state `CLEAN`, merge_state `HAS_HOOKS`) |
-| 17 | `queue` | object | omit unless relevant | `{"position":N,"state":"<MergeQueueEntryState>","eta_s":N}` (`eta_s` omitted when API null); special form `{"required":true}` when ready-to-enqueue (§2.3 BLOCKED row) |
-| 18 | `degraded` | []string | omit if empty | unavailable signals: `"threads"`, `"required"`, `"merge_state"`, `"checks_truncated"`, `"threads_truncated"`, `"behind"`, `"ghes"` |
-| 19 | `final` | bool | omit unless true | only on MERGED/CLOSED: stop polling regardless of exit code |
+| 14 | `ci_note` | string | omit unless `ci` is `FAILURE` and no check that counts is red | one fixed sentence that says why `ci` is red: GitHub's total still counts runs that a newer run replaced (§2.2). Omitted when the check list was cut short (`degraded` holds `checks` or `checks_truncated`), because a red check may be on the part that prq did not read. Excluded from fp |
+| 15 | `review` | enum | omit when null | raw `reviewDecision`: `APPROVED\|CHANGES_REQUESTED\|REVIEW_REQUIRED`; null = no review requirement (verified null happens) |
+| 16 | `mergeable` | enum | **omit when `MERGEABLE`** | `CONFLICTING` \| `UNKNOWN` only; absence == MERGEABLE |
+| 17 | `merge_state` | enum | omit when equal to `state` | raw `mergeStateStatus`, for transparency when the verdict diverges (e.g. state `CLEAN`, merge_state `HAS_HOOKS`) |
+| 18 | `queue` | object | omit unless relevant | `{"position":N,"state":"<MergeQueueEntryState>","eta_s":N}` (`eta_s` omitted when API null); special form `{"required":true}` when ready-to-enqueue (§2.3 BLOCKED row) |
+| 19 | `degraded` | []string | omit if empty | unavailable signals: `"threads"`, `"required"`, `"merge_state"`, `"checks_truncated"`, `"threads_truncated"`, `"behind"`, `"ghes"` |
+| 20 | `final` | bool | omit unless true | only on MERGED/CLOSED: stop polling regardless of exit code |
 
 Omission contract: **absence of an omit-when-empty field means its zero value, unless the corresponding signal is listed in `degraded`.** `annotations` is the exception: it is also absent when they could not be read (§2.4).
 
@@ -147,7 +148,7 @@ Invariant under: field order, pagination order (checks sorted before synthesis),
 
 ### 1.5 Byte budget (measured by designers; enforced by caps + tests)
 
-Single clean ≈ 130 B; typical blocked (4 blockers + scalars) ≈ 520 B; hard ceiling ≈ 1.2 KB (caps: blockers ≤8, pending ≤8, non_blocking ≤5, strings ≤120 chars), plus the annotations (≤5, each message ≤400 chars). `--mine` line 130–210 B. Golden test asserts busy-PR fixture ≤ 1024 B and multi-line ≤ 256 B.
+Single clean ≈ 130 B; typical blocked (4 blockers + scalars) ≈ 520 B; hard ceiling ≈ 1.2 KB (caps: blockers ≤8, pending ≤8, non_blocking ≤5, strings ≤120 chars), plus the annotations (≤5, each message ≤400 chars). `--mine` line 130–210 B, plus about 100 B with `ci_note`. Golden test asserts busy-PR fixture ≤ 1024 B and multi-line ≤ 256 B.
 
 ---
 
@@ -219,7 +220,7 @@ Dedup: (a) DIRTY/CONFLICTING emit one conflict blocker; (b) queue membership sup
 - Where several checks of one name count, prq shows the worst one.
 - Not measured: two pull requests with one head commit, whose runs the rollup holds together. prq lets the newest run stand for both. If GitHub does not, `mergeStateStatus` still says `BLOCKED` or `UNSTABLE`, and prq's `state` follows it.
 - Checks that no workflow run started need no rule here: of two that the Checks API added to one suite under one name, the rollup held only the newer (#246).
-- `ci` stays the rollup's own `state` (D18), which does count the older runs: it read `FAILURE` in each `CLEAN` row above.
+- `ci` stays the rollup's own `state` (D18), which does count the older runs: it read `FAILURE` in each `CLEAN` row above. Where those runs hold the only red checks, `ci_note` says so, and the reader does not have to look for a red check that is not there. Leaving the older runs out of `ci` would give the field a new meaning, which needs a major version (README, "Compatibility").
 
 ### 2.3 `mergeStateStatus` — every enum value (live enum: `DIRTY, UNKNOWN, BLOCKED, BEHIND, UNSTABLE, HAS_HOOKS, CLEAN`; no `DRAFT` in live schema — draft comes from `isDraft`)
 

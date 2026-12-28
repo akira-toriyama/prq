@@ -63,7 +63,7 @@ checks that share a name: when an event such as pull_request starts a workflow
 again on the head commit, only the newest run counts, as it does for GitHub.
 Checks from another workflow, another event or the same run all count, and the
 worst one is shown. ci is GitHub's own total, which still counts the older runs:
-it can say FAILURE where no check is listed as red.
+when only their checks are red, ci says FAILURE and ci_note says why.
 
 The other fields and the blocker grammar:
   https://github.com/akira-toriyama/prq/blob/main/docs/design.md

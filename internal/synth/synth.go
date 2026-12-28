@@ -146,6 +146,7 @@ type Report struct {
 	UnresolvedThreads int       `json:"unresolved_threads,omitempty"`
 	BehindBy          int       `json:"behind_by,omitempty"`
 	CI                string    `json:"ci,omitempty"`
+	CINote            string    `json:"ci_note,omitempty"`
 	Review            string    `json:"review,omitempty"`
 	Mergeable         string    `json:"mergeable,omitempty"`
 	MergeState        string    `json:"merge_state,omitempty"`
@@ -196,6 +197,7 @@ func Synthesize(in Input) Report {
 	}
 	if in.RollupPresent {
 		r.CI = in.RollupState
+		r.CINote = ciNote(in)
 	}
 
 	// Terminal gate (§2.1 rules 1-2): stale merge facts on non-OPEN PRs are
@@ -505,6 +507,26 @@ func current(contexts []Context) []Context {
 	return slices.DeleteFunc(slices.Clone(contexts), func(c Context) bool {
 		return c.WorkflowID != 0 && c.RunID < newest[source{c.WorkflowID, c.Event}]
 	})
+}
+
+const replacedRunsNote = "no current check is red; GitHub's total still counts runs that a newer run replaced"
+
+// ciNote explains a red ci when the only red checks are of replaced runs, which the
+// report does not list (see current). A red check on a page prq could not read would
+// make the note false, so a list cut short gets none.
+func ciNote(in Input) string {
+	if in.RollupState != "FAILURE" ||
+		slices.Contains(in.Degraded, "checks") || slices.Contains(in.Degraded, "checks_truncated") {
+		return ""
+	}
+	red := func(c Context) bool {
+		failing, _ := classify(c)
+		return failing
+	}
+	if slices.ContainsFunc(current(in.Contexts), red) || !slices.ContainsFunc(in.Contexts, red) {
+		return ""
+	}
+	return replacedRunsNote
 }
 
 // jobPath is the path GitHub gives an annotation that names no file: what a job

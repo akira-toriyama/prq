@@ -937,6 +937,48 @@ func TestOnlyTheNewestRunCounts(t *testing.T) {
 	}
 }
 
+func TestCINoteOnlyWhereReplacedRunsAreAllThatIsRed(t *testing.T) {
+	check := func(runID int64, conclusion string) Context {
+		c := Context{Kind: "check", Name: "verdict", Status: "COMPLETED", Conclusion: conclusion,
+			RunID: runID, WorkflowID: 7, Event: "pull_request"}
+		if conclusion == "" {
+			c.Status = "IN_PROGRESS"
+		}
+		return c
+	}
+	replaced := check(1, "CANCELLED")
+	otherRed := Context{Kind: "status", Name: "bench", Conclusion: "FAILURE"}
+	cases := map[string]struct {
+		rollup   string
+		contexts []Context
+		degraded string
+		want     string
+	}{
+		"the newest run is green":          {"FAILURE", []Context{replaced, check(2, "SUCCESS")}, "", replacedRunsNote},
+		"the newest run is unfinished":     {"FAILURE", []Context{replaced, check(2, "")}, "", replacedRunsNote},
+		"the newest run is red too":        {"FAILURE", []Context{replaced, check(2, "FAILURE")}, "", ""},
+		"another check is red":             {"FAILURE", []Context{replaced, check(2, "SUCCESS"), otherRed}, "", ""},
+		"the replaced run was green":       {"FAILURE", []Context{check(1, "SUCCESS"), check(2, "SUCCESS")}, "", ""},
+		"ci is not red":                    {"PENDING", []Context{replaced, check(2, "")}, "", ""},
+		"part of the checks was not read":  {"FAILURE", []Context{replaced, check(2, "SUCCESS")}, "checks_truncated", ""},
+		"the checks could not all be read": {"FAILURE", []Context{replaced, check(2, "SUCCESS")}, "checks", ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			in := open()
+			in.RollupPresent, in.RollupState, in.Contexts = true, tc.rollup, tc.contexts
+			if tc.degraded != "" {
+				in.Degraded = []string{tc.degraded}
+			}
+			for mode, r := range map[string]Report{"single": Synthesize(in), "mine": Summarize(in)} {
+				if r.CI != tc.rollup || r.CINote != tc.want {
+					t.Errorf("%s: ci = %q, ci_note = %q, want %q and %q", mode, r.CI, r.CINote, tc.rollup, tc.want)
+				}
+			}
+		})
+	}
+}
+
 func TestARequiredCheckTheNewestRunLacksIsMissing(t *testing.T) {
 	in := blockedBy(
 		Context{Kind: "check", Name: "gate", Status: "COMPLETED", Conclusion: "SUCCESS", Required: true, RunID: 1, WorkflowID: 7, Event: "pull_request"},
