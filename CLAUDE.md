@@ -25,16 +25,16 @@ major を上げるときにだけ変えるものの一覧は、README の「Comp
   `blockers`・`non_blocking`・`annotations`・`pending`・`degraded` を読み、赤い行の `FAILING` と、`annotations` の行の
   ` says: ` を探す。exit code が 3 以上なら、stderr の `error` の `code` と `message` を読む。` says: ` と stderr の形は
   README の一覧に無いが、変えればここが壊れる。
-- dotfiles の hook `claude-pr-state-guard`、skill `agent-teams`、projects の `CLAUDE.md`。exit code と、`draft`・
-  `blockers`・`non_blocking`・`annotations` の読み方を Claude に教える。
+- dotfiles の hook `claude-pr-state-guard`、skill `agent-teams` と `condition-wait`、projects の `CLAUDE.md`。exit code
+  と、`state`・`draft`・`blockers`・`non_blocking`・`annotations` の読み方を Claude に教える。
 - cifail。赤い check の行が示す `cifail --run <id> -R <repo>` を受ける。また、同じ commit の run のうちどれを数えるかの
   規則（`internal/synth` の `current`）は、cifail の `internal/current` と同じにしてある。変えるときは、両方を一緒に
   変える。
 
 ## 規約
 
-- push の前に `sh scripts/check.sh` を実行する。CI との違いは、その冒頭のコメントにある。golangci-lint と govulncheck
-  は、PATH に無ければ飛ばされる。
+- push の前に `sh scripts/check.sh` を実行する。見るのは Go の側だけで、CI の Go の check との違いは、その冒頭の
+  コメントにある。golangci-lint と govulncheck は、PATH に無ければ飛ばされる。
 - commit は [docs/commit-convention.md](docs/commit-convention.md) に従う。push の前に
   `glyph lint --range origin/main..HEAD` をかける。
 - hub の `.github` repo の fleet-sync が配るファイルは編集しない。次の実行で上書きされる。一覧は
