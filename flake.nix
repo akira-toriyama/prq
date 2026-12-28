@@ -1,7 +1,7 @@
 {
   # prq — `nix run github:akira-toriyama/prq` or `nix profile install`.
   #
-  # The primary distribution is the Homebrew cask (see .goreleaser.yaml); this
+  # The primary distribution is the Homebrew cask (see release.yml); this
   # flake is the secondary, source-built channel. version stays "dev" on purpose
   # — a source build has no release number, so there is nothing to go stale (the
   # commit is stamped from the flake's own git rev instead).

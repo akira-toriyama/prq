@@ -45,8 +45,12 @@ nix run github:akira-toriyama/prq -- --help
 > downgrades to the go.mod floor, so keep that toolchain patched (`govulncheck`
 > clean). The other three channels build with a pinned, patched toolchain.
 
-See the [Releases](https://github.com/akira-toriyama/prq/releases) page for
-published versions. Auth comes from the ambient `gh` CLI login (keyring /
+Each [release](https://github.com/akira-toriyama/prq/releases) has archives for
+Linux and macOS (amd64 and arm64) and `checksums.txt`. To check that an archive
+was built by a workflow of this repository, run
+`gh attestation verify <archive> --repo akira-toriyama/prq`.
+
+Auth comes from the ambient `gh` CLI login (keyring /
 `GH_TOKEN`), via [go-gh](https://github.com/cli/go-gh).
 
 ## Quickstart
