@@ -653,6 +653,65 @@ func TestMineDetailFailureDegrades(t *testing.T) {
 	}
 }
 
+func TestMineLostCheckDegradesItsOwnPR(t *testing.T) {
+	pr := func(n int) string {
+		return fmt.Sprintf(`{"id":"PR_%d","number":%d,"repository":{"nameWithOwner":"o/r"},"state":"OPEN",
+			"mergeable":"MERGEABLE","mergeStateStatus":"UNSTABLE","baseRefName":"main",
+			"reviewThreads":{"totalCount":0,"nodes":[]},
+			"statusCheckRollup":{"state":"FAILURE","contexts":{"totalCount":3}}}`, n, n)
+	}
+	search := `{"search":{"issueCount":2,"nodes":[` + pr(1) + `,` + pr(2) + `]}}`
+	// A run that a newer one replaced is all that is red, so ci_note would be due.
+	run := func(id int, conclusion string) string {
+		return fmt.Sprintf(`{"__typename":"CheckRun","name":"verdict","status":"COMPLETED","conclusion":%q,
+			"isRequired":false,"checkSuite":{"workflowRun":{"databaseId":%d,"event":"pull_request","workflow":{"databaseId":7}}}}`,
+			conclusion, id)
+	}
+	rollup := func(third string) string {
+		return `{"statusCheckRollup":{"contexts":{"totalCount":3,"pageInfo":{"hasNextPage":false},"nodes":[` +
+			run(1, "CANCELLED") + `,` + run(2, "SUCCESS") + third + `]}}}`
+	}
+	detail := `{"a0":` + rollup("") + `,"a1":` + rollup(",null") + `}`
+	const message = "A pull request ID or pull request number is required."
+	at := func(field string) []interface{} {
+		return []interface{}{"a1", "statusCheckRollup", "contexts", "nodes", float64(2), field}
+	}
+
+	cases := []struct {
+		name          string
+		item          api.GraphQLErrorItem
+		first, second []string
+	}{
+		{"isRequired of the second PR", api.GraphQLErrorItem{Type: "UNPROCESSABLE", Message: message, Path: at("isRequired")},
+			nil, []string{"required"}},
+		{"another field of the second PR", api.GraphQLErrorItem{Type: "FORBIDDEN", Path: at("name")},
+			nil, []string{"checks"}},
+		{"no path", api.GraphQLErrorItem{Type: "UNPROCESSABLE", Message: message},
+			[]string{"required"}, []string{"required"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &fakeDoer{t: t, responses: []fakeResp{
+				{body: search},
+				{body: detail, err: &api.GraphQLError{Errors: []api.GraphQLErrorItem{tc.item}}},
+			}}
+			res, err := Mine(ctxTest(), d, nil, 30)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, want := range [][]string{tc.first, tc.second} {
+				row := synth.Summarize(res.Inputs[i])
+				if !slices.Equal(row.Degraded, want) {
+					t.Errorf("%s: degraded = %q, want %q", row.PR, row.Degraded, want)
+				}
+				if noted := row.CINote != ""; noted != (want == nil) {
+					t.Errorf("%s: ci_note = %q with degraded %q", row.PR, row.CINote, row.Degraded)
+				}
+			}
+		})
+	}
+}
+
 func TestMineTruncation(t *testing.T) {
 	body := `{"search":{"issueCount":80,"nodes":[
 		{"id":"PR_b","number":6,"repository":{"nameWithOwner":"o/y"},"state":"OPEN",
