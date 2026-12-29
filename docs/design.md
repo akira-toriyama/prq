@@ -239,7 +239,7 @@ Dedup: (a) DIRTY/CONFLICTING emit one conflict blocker; (b) queue membership sup
 go-gh populates the response struct **before** returning `*GraphQLError` (source-verified through the version D1 records; go.mod is the one home for the version in use), so prq always synthesizes from whatever arrived:
 
 - `reviewThreads` errored → omit `unresolved_threads`, `degraded:["threads"]`, threads blocker disabled.
-- `isRequired` errored on all contexts → `degraded:["required"]`; **conservative fallback**: every failing check becomes a blocker (detail suffixed `(required?)`), every pending check → pending[]. Over-block rather than false-CLEAN.
+- `isRequired` errored on any context → `degraded:["required"]`, because GitHub returns `null` for the whole check, its name and conclusion included (measured 2026-12-29); **conservative fallback**: every failing check becomes a blocker (detail suffixed `(required?)`), every pending check → pending[]. Over-block rather than false-CLEAN.
 - `mergeStateStatus`/`mergeable` null → `degraded:["merge_state"]`, synthesize from components only.
 - `annotations` errored, on any page of contexts → left out, and no token: a token would turn a mergeable PR into exit 3 for the loss of an explanation.
 - Pagination caps hit → `degraded:["checks_truncated"|"threads_truncated"]` + non_blocking notice; `ci`/`checks` stay exact via aggregates and `totalCount`; `unresolved_threads` becomes a lower bound.
@@ -362,6 +362,8 @@ query {
   p1: …
 }
 ```
+
+A partial error of request 2 degrades only the PR whose alias starts its path (`["p1","statusCheckRollup","contexts","nodes",0,"isRequired"]`, measured 2026-12-29), by the same rules as a single PR (§2.4), so its line can exit 3 (§4.3). An error without a path degrades every PR of the chunk.
 
 IDs are JSON-string-escaped defensively despite being server-issued. `issueCount > limit` → trailing `{"truncated":true,"total":N}` line.
 
@@ -523,9 +525,9 @@ Test seams (both used):
    `checks_truncated` is the honest signal (aggregate reconciliation deferred),
    and no `+N more checks not shown` non_blocking notice accompanies it — the
    degraded token alone carries the fact.
-6. **Degraded vocabulary gains `"checks"`** — a wholly unreadable
-   `statusCheckRollup` subtree (distinct from `required`, which means the
-   contexts arrived but their required-ness didn't). Pure-enrichment subtrees
+6. **Degraded vocabulary gains `"checks"`** — all or part of the
+   `statusCheckRollup` subtree is unreadable, and the field that errored is not
+   `isRequired` (that is `required`, §2.4). Pure-enrichment subtrees
    (`compare`, `reviewRequests`, `annotations`) degrade silently: synthesis
    re-reports the behind case itself, and the codeowner suffix and the
    annotations are best-effort.

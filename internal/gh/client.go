@@ -164,11 +164,13 @@ var optionalFields = map[string]string{
 }
 
 // PartialItem is one tolerable GraphQL error: its degraded-vocabulary token
-// ("" = silent enrichment loss) and, when the error path runs through a
-// nodes[i] element (search results), the node index it belongs to (-1 =
+// ("" = silent enrichment loss) and where its path points. Root is the top-level
+// field or alias that the path starts with ("" = the error has no path). When the
+// path runs through a nodes[i] element (search results), Node is that index (-1 =
 // response-wide).
 type PartialItem struct {
 	Token string
+	Root  string
 	Node  int
 }
 
@@ -183,6 +185,10 @@ func PartialItems(err error) (degraded bool, items []PartialItem) {
 	}
 	for _, item := range gqlErr.Errors {
 		token, matched, node, prev := "", false, -1, ""
+		root := ""
+		if len(item.Path) > 0 {
+			root, _ = item.Path[0].(string)
+		}
 		for _, p := range item.Path {
 			switch v := p.(type) {
 			case string:
@@ -204,7 +210,7 @@ func PartialItems(err error) (degraded bool, items []PartialItem) {
 		if !matched {
 			return false, nil
 		}
-		items = append(items, PartialItem{Token: token, Node: node})
+		items = append(items, PartialItem{Token: token, Root: root, Node: node})
 	}
 	return true, items
 }

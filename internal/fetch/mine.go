@@ -214,25 +214,40 @@ func resolveDetail(ctx context.Context, c gh.Doer, inputs []synth.Input, ids []s
 		resp := map[string]*struct {
 			StatusCheckRollup *rollup `json:"statusCheckRollup"`
 		}{}
+		var partials []gh.PartialItem
 		if err := c.Do(ctx, b.String(), nil, &resp); err != nil {
-			if ok, _ := gh.Partial(err); !ok {
+			ok, items := gh.PartialItems(err)
+			if !ok {
 				for _, i := range chunk {
 					inputs[i].Degraded = append(inputs[i].Degraded, "required")
 				}
 				continue
 			}
+			partials = items
 		}
 		for k, i := range chunk {
-			alias := resp[fmt.Sprintf("a%d", k)]
-			if alias == nil || alias.StatusCheckRollup == nil {
-				inputs[i].Degraded = append(inputs[i].Degraded, "required")
+			in, alias := &inputs[i], fmt.Sprintf("a%d", k)
+			detail := resp[alias]
+			if detail == nil || detail.StatusCheckRollup == nil {
+				in.Degraded = append(in.Degraded, "required")
 				continue
 			}
-			ru := alias.StatusCheckRollup
-			inputs[i].Contexts = appendContexts(nil, ru.Contexts.Nodes)
-			inputs[i].RequiredKnown = true
+			ru := detail.StatusCheckRollup
+			in.Contexts = appendContexts(nil, ru.Contexts.Nodes)
+			in.RequiredKnown = true
 			if ru.Contexts.PageInfo.HasNextPage {
-				inputs[i].Degraded = append(inputs[i].Degraded, "checks_truncated")
+				in.Degraded = append(in.Degraded, "checks_truncated")
+			}
+			// GitHub nulls a check whose isRequired errors, so the list alone does
+			// not show that one is gone. An error without a path is about no one PR.
+			for _, p := range partials {
+				if p.Token == "" || (p.Root != "" && p.Root != alias) {
+					continue
+				}
+				in.Degraded = appendToken(in.Degraded, p.Token)
+				if p.Token == "required" {
+					in.RequiredKnown = false
+				}
 			}
 		}
 	}
