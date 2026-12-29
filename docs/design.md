@@ -525,9 +525,9 @@ Test seams (both used):
    `checks_truncated` is the honest signal (aggregate reconciliation deferred),
    and no `+N more checks not shown` non_blocking notice accompanies it — the
    degraded token alone carries the fact.
-6. **Degraded vocabulary gains `"checks"`** — a wholly unreadable
-   `statusCheckRollup` subtree (distinct from `required`, which means the
-   contexts arrived but their required-ness didn't). Pure-enrichment subtrees
+6. **Degraded vocabulary gains `"checks"`** — all or part of the
+   `statusCheckRollup` subtree is unreadable, and the field that errored is not
+   `isRequired` (that is `required`, §2.4). Pure-enrichment subtrees
    (`compare`, `reviewRequests`, `annotations`) degrade silently: synthesis
    re-reports the behind case itself, and the codeowner suffix and the
    annotations are best-effort.
